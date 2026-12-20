@@ -20,20 +20,35 @@ enum class AppThemeStyle(val displayName: String, val subtitle: String) {
 }
 
 enum class DarkModePreference(val displayName: String) {
-    SYSTEM("System"),
-    LIGHT("Light"),
-    DARK("Dark")
+    SYSTEM("System"), LIGHT("Light"), DARK("Dark")
 }
 
 enum class KeypadLayout(val displayName: String) {
-    SINGLE_ROW("Single Row"),
-    NUMPAD_3X3("3×3 Numpad")
+    SINGLE_ROW("Single Row"), NUMPAD_3X3("3×3 Numpad")
 }
 
 enum class BoardFontScale(val displayName: String, val multiplier: Float) {
-    COMPACT("Compact", 0.88f),
-    STANDARD("Standard", 1.0f),
-    LARGE("Large", 1.16f)
+    COMPACT("Compact", 0.88f), STANDARD("Standard", 1.0f), LARGE("Large", 1.16f)
+}
+
+enum class BoolPref(val keyName: String, val defaultValue: Boolean) {
+    MISTAKE_LIMIT("mistake_limit", true),
+    LIVE_CONFLICT("live_conflict", true),
+    PEER_HIGHLIGHT("peer_highlight", true),
+    SAME_DIGIT_HIGHLIGHT("same_digit_highlight", true),
+    CANDIDATE_FILTER("candidate_filter", true),
+    AUTO_REMOVE_NOTES("auto_remove_notes", true),
+    SHOW_REMAINING("show_remaining", true),
+    HIDE_COMPLETED("hide_completed", true),
+    SHOW_TIMER("show_timer", true),
+    HAPTICS("haptics", true),
+    SOUND_EFFECTS("sound_effects", false),
+    ZEN_MODE("zen_mode", false),
+    KEEP_SCREEN_AWAKE("keep_screen_awake", true),
+    DIGIT_FIRST("digit_first", true),
+    KILLER_REMAINING("killer_remaining", true);
+
+    val prefKey: Preferences.Key<Boolean> = booleanPreferencesKey(keyName)
 }
 
 data class UserPreferences(
@@ -60,95 +75,47 @@ data class UserPreferences(
 
 class UserPreferencesRepository(private val context: Context) {
 
-    private object Keys {
+    private object StringKeys {
         val THEME_STYLE = stringPreferencesKey("theme_style")
         val DARK_MODE = stringPreferencesKey("dark_mode")
-        val MISTAKE_LIMIT = booleanPreferencesKey("mistake_limit")
-        val LIVE_CONFLICT = booleanPreferencesKey("live_conflict")
-        val PEER_HIGHLIGHT = booleanPreferencesKey("peer_highlight")
-        val SAME_DIGIT_HIGHLIGHT = booleanPreferencesKey("same_digit_highlight")
-        val CANDIDATE_FILTER = booleanPreferencesKey("candidate_filter")
-        val AUTO_REMOVE_NOTES = booleanPreferencesKey("auto_remove_notes")
-        val SHOW_REMAINING = booleanPreferencesKey("show_remaining")
-        val HIDE_COMPLETED = booleanPreferencesKey("hide_completed")
-        val SHOW_TIMER = booleanPreferencesKey("show_timer")
-        val HAPTICS = booleanPreferencesKey("haptics")
-        val SOUND_EFFECTS = booleanPreferencesKey("sound_effects")
-        val ZEN_MODE = booleanPreferencesKey("zen_mode")
-        val KEEP_SCREEN_AWAKE = booleanPreferencesKey("keep_screen_awake")
-        val DIGIT_FIRST = booleanPreferencesKey("digit_first")
-        val KILLER_REMAINING = booleanPreferencesKey("killer_remaining")
         val KEYPAD_LAYOUT = stringPreferencesKey("keypad_layout")
         val BOARD_FONT_SCALE = stringPreferencesKey("board_font_scale")
     }
 
-    val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
+    private inline fun <reified E : Enum<E>> Preferences.enumPref(
+        key: Preferences.Key<String>,
+        default: E
+    ): E = this[key]?.let { runCatching { enumValueOf<E>(it) }.getOrNull() } ?: default
+
+    private operator fun Preferences.get(pref: BoolPref): Boolean = this[pref.prefKey] ?: pref.defaultValue
+
+    val preferences: Flow<UserPreferences> = context.dataStore.data.map { p ->
         UserPreferences(
-            themeStyle = prefs[Keys.THEME_STYLE]?.let {
-                runCatching { AppThemeStyle.valueOf(it) }.getOrNull()
-            } ?: AppThemeStyle.PAPER_INK,
-            darkMode = prefs[Keys.DARK_MODE]?.let {
-                runCatching { DarkModePreference.valueOf(it) }.getOrNull()
-            } ?: DarkModePreference.SYSTEM,
-            mistakeLimitEnabled = prefs[Keys.MISTAKE_LIMIT] ?: true,
-            liveConflictHighlight = prefs[Keys.LIVE_CONFLICT] ?: true,
-            peerHighlight = prefs[Keys.PEER_HIGHLIGHT] ?: true,
-            sameDigitHighlight = prefs[Keys.SAME_DIGIT_HIGHLIGHT] ?: true,
-            candidateDigitFilter = prefs[Keys.CANDIDATE_FILTER] ?: true,
-            autoRemoveNotes = prefs[Keys.AUTO_REMOVE_NOTES] ?: true,
-            showRemainingCounts = prefs[Keys.SHOW_REMAINING] ?: true,
-            hideCompletedDigits = prefs[Keys.HIDE_COMPLETED] ?: true,
-            showTimer = prefs[Keys.SHOW_TIMER] ?: true,
-            hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
-            soundEffectsEnabled = prefs[Keys.SOUND_EFFECTS] ?: false,
-            zenModeEnabled = prefs[Keys.ZEN_MODE] ?: false,
-            keepScreenAwake = prefs[Keys.KEEP_SCREEN_AWAKE] ?: true,
-            digitFirstDefault = prefs[Keys.DIGIT_FIRST] ?: true,
-            killerCageRemainingHelper = prefs[Keys.KILLER_REMAINING] ?: true,
-            keypadLayout = prefs[Keys.KEYPAD_LAYOUT]?.let {
-                runCatching { KeypadLayout.valueOf(it) }.getOrNull()
-            } ?: KeypadLayout.SINGLE_ROW,
-            boardFontScale = prefs[Keys.BOARD_FONT_SCALE]?.let {
-                runCatching { BoardFontScale.valueOf(it) }.getOrNull()
-            } ?: BoardFontScale.STANDARD
+            themeStyle = p.enumPref(StringKeys.THEME_STYLE, AppThemeStyle.PAPER_INK),
+            darkMode = p.enumPref(StringKeys.DARK_MODE, DarkModePreference.SYSTEM),
+            mistakeLimitEnabled = p[BoolPref.MISTAKE_LIMIT],
+            liveConflictHighlight = p[BoolPref.LIVE_CONFLICT],
+            peerHighlight = p[BoolPref.PEER_HIGHLIGHT],
+            sameDigitHighlight = p[BoolPref.SAME_DIGIT_HIGHLIGHT],
+            candidateDigitFilter = p[BoolPref.CANDIDATE_FILTER],
+            autoRemoveNotes = p[BoolPref.AUTO_REMOVE_NOTES],
+            showRemainingCounts = p[BoolPref.SHOW_REMAINING],
+            hideCompletedDigits = p[BoolPref.HIDE_COMPLETED],
+            showTimer = p[BoolPref.SHOW_TIMER],
+            hapticsEnabled = p[BoolPref.HAPTICS],
+            soundEffectsEnabled = p[BoolPref.SOUND_EFFECTS],
+            zenModeEnabled = p[BoolPref.ZEN_MODE],
+            keepScreenAwake = p[BoolPref.KEEP_SCREEN_AWAKE],
+            digitFirstDefault = p[BoolPref.DIGIT_FIRST],
+            killerCageRemainingHelper = p[BoolPref.KILLER_REMAINING],
+            keypadLayout = p.enumPref(StringKeys.KEYPAD_LAYOUT, KeypadLayout.SINGLE_ROW),
+            boardFontScale = p.enumPref(StringKeys.BOARD_FONT_SCALE, BoardFontScale.STANDARD)
         )
     }
 
-    suspend fun setThemeStyle(style: AppThemeStyle) {
-        context.dataStore.edit { it[Keys.THEME_STYLE] = style.name }
-    }
-
-    suspend fun setDarkMode(mode: DarkModePreference) {
-        context.dataStore.edit { it[Keys.DARK_MODE] = mode.name }
-    }
-
-    suspend fun setKeypadLayout(layout: KeypadLayout) {
-        context.dataStore.edit { it[Keys.KEYPAD_LAYOUT] = layout.name }
-    }
-
-    suspend fun setBoardFontScale(scale: BoardFontScale) {
-        context.dataStore.edit { it[Keys.BOARD_FONT_SCALE] = scale.name }
-    }
-
-    suspend fun updateBool(keyName: String, value: Boolean) {
-        val key = when (keyName) {
-            "mistake_limit" -> Keys.MISTAKE_LIMIT
-            "live_conflict" -> Keys.LIVE_CONFLICT
-            "peer_highlight" -> Keys.PEER_HIGHLIGHT
-            "same_digit_highlight" -> Keys.SAME_DIGIT_HIGHLIGHT
-            "candidate_filter" -> Keys.CANDIDATE_FILTER
-            "auto_remove_notes" -> Keys.AUTO_REMOVE_NOTES
-            "show_remaining" -> Keys.SHOW_REMAINING
-            "hide_completed" -> Keys.HIDE_COMPLETED
-            "show_timer" -> Keys.SHOW_TIMER
-            "haptics" -> Keys.HAPTICS
-            "sound_effects" -> Keys.SOUND_EFFECTS
-            "zen_mode" -> Keys.ZEN_MODE
-            "keep_screen_awake" -> Keys.KEEP_SCREEN_AWAKE
-            "digit_first" -> Keys.DIGIT_FIRST
-            "killer_remaining" -> Keys.KILLER_REMAINING
-            else -> return
-        }
-        context.dataStore.edit { it[key] = value }
-    }
+    suspend fun setThemeStyle(style: AppThemeStyle) { context.dataStore.edit { it[StringKeys.THEME_STYLE] = style.name } }
+    suspend fun setDarkMode(mode: DarkModePreference) { context.dataStore.edit { it[StringKeys.DARK_MODE] = mode.name } }
+    suspend fun setKeypadLayout(layout: KeypadLayout) { context.dataStore.edit { it[StringKeys.KEYPAD_LAYOUT] = layout.name } }
+    suspend fun setBoardFontScale(scale: BoardFontScale) { context.dataStore.edit { it[StringKeys.BOARD_FONT_SCALE] = scale.name } }
+    suspend fun updateBool(pref: BoolPref, value: Boolean) { context.dataStore.edit { it[pref.prefKey] = value } }
 }

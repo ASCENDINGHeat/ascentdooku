@@ -51,15 +51,12 @@ fun StatsScreen(
     val today = remember { LocalDate.now() }
     val currentMonth = remember(today) { YearMonth.from(today) }
 
-    val variantRecords = remember(records, selectedVariant) {
-        records.filter { it.variantName == selectedVariant.name }
-    }
+    val variantRecords = remember(records, selectedVariant) { records.filter { it.variantName == selectedVariant.name } }
     val wonRecords = remember(variantRecords) { variantRecords.filter { it.isWon } }
+    val wonByDiff = remember(wonRecords) { wonRecords.groupBy { it.difficultyName } }
     val flawlessCount = remember(wonRecords) { wonRecords.count { it.mistakes == 0 } }
     val bestTime = remember(wonRecords) { wonRecords.minOfOrNull { it.elapsedSeconds } }
-    val avgTime = remember(wonRecords) {
-        if (wonRecords.isEmpty()) null else wonRecords.map { it.elapsedSeconds }.average().toLong()
-    }
+    val avgTime = remember(wonRecords) { wonRecords.takeIf { it.isNotEmpty() }?.map { it.elapsedSeconds }?.average()?.toLong() }
     val winRate = if (variantRecords.isEmpty()) 0 else (wonRecords.size * 100) / variantRecords.size
 
     LazyColumn(
@@ -68,51 +65,29 @@ fun StatsScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item {
-            Text(
-                text = "Statistics & Daily Calendar",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
+            Text("Statistics & Daily Calendar", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
 
-        // Daily Calendar Card
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = currentMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Tap any day to play",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text(currentMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy")), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Tap any day to play", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    DailyMonthGrid(
-                        month = currentMonth,
-                        today = today,
-                        completedIsoDates = completedDailyDates,
-                        onSelectDate = onPlayDailyDate
-                    )
+                    DailyMonthGrid(currentMonth, today, completedDailyDates, onPlayDailyDate)
                 }
             }
         }
 
-        // Variant Filter Chips
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(SudokuVariant.entries) { variant ->
@@ -125,12 +100,8 @@ fun StatsScreen(
             }
         }
 
-        // Overview Metrics Grid
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatMetricCard("Won", "${wonRecords.size}", Modifier.weight(1f))
                 StatMetricCard("Win Rate", "$winRate%", Modifier.weight(1f))
                 StatMetricCard("Flawless", "$flawlessCount", Modifier.weight(1f))
@@ -138,35 +109,22 @@ fun StatsScreen(
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                StatMetricCard("Best Time", bestTime?.let { formatTime(it) } ?: "—", Modifier.weight(1f))
-                StatMetricCard("Avg Time", avgTime?.let { formatTime(it) } ?: "—", Modifier.weight(1f))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatMetricCard("Best Time", bestTime?.let(::formatTime) ?: "—", Modifier.weight(1f))
+                StatMetricCard("Avg Time", avgTime?.let(::formatTime) ?: "—", Modifier.weight(1f))
             }
         }
 
-        // Breakdown by Difficulty
         item {
-            Text(
-                text = "By Difficulty (${selectedVariant.shortName})",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
+            Text("By Difficulty (${selectedVariant.shortName})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
 
         items(selectedVariant.supportedDifficulties) { diff ->
-            val diffWon = wonRecords.filter { it.difficultyName == diff.name }
+            val diffWon = wonByDiff[diff.name].orEmpty()
             val diffBest = diffWon.minOfOrNull { it.elapsedSeconds }
-            OutlinedCard(
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            OutlinedCard(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -194,23 +152,12 @@ fun StatsScreen(
 private fun StatMetricCard(label: String, value: String, modifier: Modifier = Modifier) {
     OutlinedCard(shape = RoundedCornerShape(14.dp), modifier = modifier) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 14.dp, horizontal = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -223,23 +170,15 @@ private fun DailyMonthGrid(
     onSelectDate: (String) -> Unit
 ) {
     val daysInMonth = month.lengthOfMonth()
-    val firstDayOffset = (month.atDay(1).dayOfWeek.value % 7) // Sunday = 0
-    val headers = listOf("S", "M", "T", "W", "T", "F", "S")
+    val firstDayOffset = month.atDay(1).dayOfWeek.value % 7
+    val rows = (firstDayOffset + daysInMonth + 6) / 7
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(modifier = Modifier.fillMaxWidth()) {
-            headers.forEach { day ->
-                Text(
-                    text = day,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f)
-                )
+            listOf("S", "M", "T", "W", "T", "F", "S").forEach { day ->
+                Text(day, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
             }
         }
-        val totalSlots = firstDayOffset + daysInMonth
-        val rows = (totalSlots + 6) / 7
         for (r in 0 until rows) {
             Row(modifier = Modifier.fillMaxWidth()) {
                 for (c in 0 until 7) {

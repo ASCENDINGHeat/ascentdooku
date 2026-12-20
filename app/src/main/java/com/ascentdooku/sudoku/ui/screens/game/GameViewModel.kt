@@ -3,6 +3,7 @@ package com.ascentdooku.sudoku.ui.screens.game
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.ascentdooku.sudoku.data.preferences.BoolPref
 import com.ascentdooku.sudoku.data.preferences.UserPreferences
 import com.ascentdooku.sudoku.data.preferences.UserPreferencesRepository
 import com.ascentdooku.sudoku.data.repository.BoardCheckpoint
@@ -28,16 +29,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private data class BoardSnapshotEntry(
-    val prevBoard: IntArray,
-    val newBoard: IntArray,
-    val prevNotes: Map<Int, Set<Int>>,
-    val newNotes: Map<Int, Set<Int>>,
-    val prevCellColors: Map<Int, Int>,
-    val newCellColors: Map<Int, Int>,
-    val focusCell: Int?
-)
 
 data class GameUiState(
     val isLoading: Boolean = true,
@@ -81,20 +72,20 @@ class GameViewModel(
     private val _soundEvents = MutableSharedFlow<SoundEvent>(extraBufferCapacity = 8)
     val soundEvents: SharedFlow<SoundEvent> = _soundEvents.asSharedFlow()
 
-    private val undoStack = ArrayDeque<BoardSnapshotEntry>()
-    private val redoStack = ArrayDeque<BoardSnapshotEntry>()
-    private var savedCheckpoint: BoardCheckpoint? = null
+    private val history = GameHistory()
     private var completedHouseKeys: Set<String> = emptySet()
     private var timerJob: Job? = null
     private var pulseJob: Job? = null
 
     init {
-        viewModelScope.launch {
-            prefsRepo.preferences.collect { p ->
-                _prefs.value = p
-            }
-        }
+        viewModelScope.launch { prefsRepo.preferences.collect { _prefs.value = it } }
     }
+
+    private fun GameUiState.isInteractive(): Boolean =
+        puzzle != null && !isPaused && !isCompleted && !isGameOver
+
+    private fun GameUiState.activeTargets(): Set<Int> =
+        selectedCells.ifEmpty { selectedCell?.let { setOf(it) } ?: emptySet() }
 
     fun startNewGame(variant: SudokuVariant, difficulty: Difficulty) {
         resetInternalState()
@@ -103,31 +94,18 @@ class GameViewModel(
             val puzzle = withContext(Dispatchers.Default) {
                 SudokuGenerator.generate(variant = variant, difficulty = difficulty)
             }
-            val board = puzzle.givens.copyOf()
-            completedHouseKeys = QoLHelpers.findCompletedHouses(board, puzzle.variant, puzzle.cages).keys
-            _uiState.value = GameUiState(
-                isLoading = false,
-                puzzle = puzzle,
-                board = board
-            )
-            persistCurrentState()
-            startTimer()
+            activatePuzzle(puzzle = puzzle, persist = true)
         }
     }
 
     fun startCustomGame(puzzle: SudokuPuzzle) {
         resetInternalState()
         viewModelScope.launch {
-            val board = puzzle.givens.copyOf()
-            completedHouseKeys = QoLHelpers.findCompletedHouses(board, puzzle.variant, puzzle.cages).keys
-            _uiState.value = GameUiState(
-                isLoading = false,
+            activatePuzzle(
                 puzzle = puzzle,
-                board = board,
-                statusBanner = "Custom puzzle loaded (unique solution verified)"
+                statusBanner = "Custom puzzle loaded (unique solution verified)",
+                persist = true
             )
-            persistCurrentState()
-            startTimer()
         }
     }
 
@@ -135,10 +113,9 @@ class GameViewModel(
         resetInternalState()
         _uiState.value = GameUiState(isLoading = true)
         viewModelScope.launch {
-            val slotKey = "DAILY_$isoDate"
-            val saved = repository.loadSavedGame(slotKey)
+            val saved = repository.loadSavedGame("DAILY_$isoDate")
             if (saved != null) {
-                loadSnapshot(
+                activatePuzzle(
                     puzzle = saved.puzzle,
                     board = saved.currentBoard,
                     notes = saved.notes,
@@ -149,20 +126,8 @@ class GameViewModel(
                     hintsUsed = saved.hintsUsed
                 )
             } else {
-                val puzzle = withContext(Dispatchers.Default) {
-                    SudokuGenerator.generateDaily(isoDate)
-                }
-                loadSnapshot(
-                    puzzle = puzzle,
-                    board = puzzle.givens.copyOf(),
-                    notes = emptyMap(),
-                    cellColors = emptyMap(),
-                    checkpoint = null,
-                    elapsed = 0L,
-                    mistakes = 0,
-                    hintsUsed = 0
-                )
-                persistCurrentState()
+                val puzzle = withContext(Dispatchers.Default) { SudokuGenerator.generateDaily(isoDate) }
+                activatePuzzle(puzzle = puzzle, persist = true)
             }
         }
     }
@@ -173,7 +138,7 @@ class GameViewModel(
         viewModelScope.launch {
             val saved = repository.loadSavedGame(slotKey)
             if (saved != null) {
-                loadSnapshot(
+                activatePuzzle(
                     puzzle = saved.puzzle,
                     board = saved.currentBoard,
                     notes = saved.notes,
@@ -192,23 +157,23 @@ class GameViewModel(
     private fun resetInternalState() {
         timerJob?.cancel()
         pulseJob?.cancel()
-        undoStack.clear()
-        redoStack.clear()
-        savedCheckpoint = null
+        history.clear()
         completedHouseKeys = emptySet()
     }
 
-    private fun loadSnapshot(
+    private fun activatePuzzle(
         puzzle: SudokuPuzzle,
-        board: IntArray,
-        notes: Map<Int, Set<Int>>,
-        cellColors: Map<Int, Int>,
-        checkpoint: BoardCheckpoint?,
-        elapsed: Long,
-        mistakes: Int,
-        hintsUsed: Int
+        board: IntArray = puzzle.givens.copyOf(),
+        notes: Map<Int, Set<Int>> = emptyMap(),
+        cellColors: Map<Int, Int> = emptyMap(),
+        checkpoint: BoardCheckpoint? = null,
+        elapsed: Long = 0L,
+        mistakes: Int = 0,
+        hintsUsed: Int = 0,
+        statusBanner: String? = null,
+        persist: Boolean = false
     ) {
-        savedCheckpoint = checkpoint
+        history.checkpoint = checkpoint
         completedHouseKeys = QoLHelpers.findCompletedHouses(board, puzzle.variant, puzzle.cages).keys
         val conflicts = BoardGeometry.findConflicts(board, puzzle.variant, puzzle.cages)
         _uiState.value = GameUiState(
@@ -221,8 +186,10 @@ class GameViewModel(
             hasCheckpoint = checkpoint != null,
             elapsedSeconds = elapsed,
             mistakes = mistakes,
-            hintsUsed = hintsUsed
+            hintsUsed = hintsUsed,
+            statusBanner = statusBanner
         )
+        if (persist) persistCurrentState()
         startTimer()
     }
 
@@ -231,8 +198,8 @@ class GameViewModel(
         timerJob = viewModelScope.launch {
             while (true) {
                 delay(1000L)
-                val state = _uiState.value
-                if (!state.isLoading && !state.isPaused && !state.isCompleted && !state.isGameOver && state.puzzle != null) {
+                val s = _uiState.value
+                if (!s.isLoading && s.isInteractive()) {
                     _uiState.update { it.copy(elapsedSeconds = it.elapsedSeconds + 1) }
                 }
             }
@@ -240,46 +207,89 @@ class GameViewModel(
     }
 
     private fun emitSound(event: SoundEvent) {
-        if (_prefs.value.soundEffectsEnabled) {
-            _soundEvents.tryEmit(event)
-        }
+        if (_prefs.value.soundEffectsEnabled) _soundEvents.tryEmit(event)
     }
 
     private fun checkNewHouseCompletions(newBoard: IntArray, puzzle: SudokuPuzzle): Boolean {
         val currentHouses = QoLHelpers.findCompletedHouses(newBoard, puzzle.variant, puzzle.cages)
         val newlyCompleted = currentHouses.keys - completedHouseKeys
         completedHouseKeys = currentHouses.keys
-        if (newlyCompleted.isNotEmpty()) {
-            val cellsToPulse = newlyCompleted.flatMap { currentHouses[it].orEmpty() }.toSet()
-            triggerPulse(cellsToPulse)
-            return true
+        if (newlyCompleted.isEmpty()) return false
+        val cellsToPulse = newlyCompleted.flatMap { currentHouses[it].orEmpty() }.toSet()
+        if (cellsToPulse.isNotEmpty()) {
+            pulseJob?.cancel()
+            _uiState.update { it.copy(pulsingCells = cellsToPulse) }
+            pulseJob = viewModelScope.launch {
+                delay(700L)
+                _uiState.update { it.copy(pulsingCells = emptySet()) }
+            }
         }
-        return false
+        return true
     }
 
-    private fun triggerPulse(cells: Set<Int>) {
-        if (cells.isEmpty()) return
-        pulseJob?.cancel()
-        _uiState.update { it.copy(pulsingCells = cells) }
-        pulseJob = viewModelScope.launch {
-            delay(700L)
-            _uiState.update { it.copy(pulsingCells = emptySet()) }
+    private fun commitMutation(
+        newBoard: IntArray = _uiState.value.board,
+        newNotes: Map<Int, Set<Int>> = _uiState.value.notes,
+        newColors: Map<Int, Int> = _uiState.value.cellColors,
+        focusCell: Int? = _uiState.value.selectedCell,
+        recomputeBoard: Boolean = false,
+        nextMistakes: Int = _uiState.value.mistakes,
+        solved: Boolean = false,
+        gameOver: Boolean = false,
+        clearCoachHint: Boolean = true,
+        sound: SoundEvent? = null,
+        statusBanner: String? = null
+    ) {
+        val state = _uiState.value
+        val puzzle = state.puzzle ?: return
+        history.push(state.board, newBoard, state.notes, newNotes, state.cellColors, newColors, focusCell)
+
+        val conflicts = if (recomputeBoard) {
+            BoardGeometry.findConflicts(newBoard, puzzle.variant, puzzle.cages)
+        } else {
+            state.conflicts
+        }
+        sound?.let(::emitSound)
+
+        _uiState.update {
+            it.copy(
+                board = newBoard,
+                notes = newNotes,
+                cellColors = newColors,
+                conflicts = conflicts,
+                mistakes = nextMistakes,
+                isCompleted = solved,
+                isGameOver = gameOver,
+                canUndo = history.canUndo,
+                canRedo = false,
+                coachHint = if (clearCoachHint) null else it.coachHint,
+                statusBanner = statusBanner
+            )
+        }
+
+        if (solved || gameOver) {
+            timerJob?.cancel()
+            viewModelScope.launch {
+                repository.recordCompletion(
+                    puzzle = puzzle,
+                    elapsedSeconds = _uiState.value.elapsedSeconds,
+                    mistakes = nextMistakes,
+                    hintsUsed = _uiState.value.hintsUsed,
+                    isWon = solved
+                )
+            }
+        } else {
+            persistCurrentState()
         }
     }
 
     fun selectCell(index: Int) {
         val state = _uiState.value
         val puzzle = state.puzzle ?: return
-        if (state.isPaused || state.isCompleted || state.isGameOver) return
+        if (!state.isInteractive()) return
 
         if (state.isEraseMode) {
-            _uiState.update {
-                it.copy(
-                    selectedCell = index,
-                    selectedCells = setOf(index),
-                    statusBanner = null
-                )
-            }
+            _uiState.update { it.copy(selectedCell = index, selectedCells = setOf(index), statusBanner = null) }
             eraseTargets(setOf(index))
             return
         }
@@ -288,282 +298,111 @@ class GameViewModel(
         if (locked != null) {
             val givenVal = puzzle.givens[index]
             if (givenVal != 0) {
-                // Tapping a given cell switches the active highlight/digit to that given's number
                 _uiState.update {
-                    it.copy(
-                        selectedCell = index,
-                        selectedCells = setOf(index),
-                        lockedDigit = givenVal,
-                        statusBanner = null
-                    )
+                    it.copy(selectedCell = index, selectedCells = setOf(index), lockedDigit = givenVal, statusBanner = null)
                 }
             } else {
-                _uiState.update {
-                    it.copy(
-                        selectedCell = index,
-                        selectedCells = setOf(index),
-                        statusBanner = null
-                    )
-                }
-                if (!state.isNotesMode && state.board[index] == locked) {
-                    // Tapping a user-filled cell with the same active digit clears it; keeps digit active
-                    eraseTargets(setOf(index))
-                } else {
-                    // Fills empty cell, overwrites different user digit, or toggles note; keeps digit active
-                    inputDigit(locked)
-                }
+                _uiState.update { it.copy(selectedCell = index, selectedCells = setOf(index), statusBanner = null) }
+                if (!state.isNotesMode && state.board[index] == locked) eraseTargets(setOf(index)) else inputDigit(locked)
             }
         } else {
-            _uiState.update {
-                it.copy(
-                    selectedCell = index,
-                    selectedCells = setOf(index),
-                    statusBanner = null
-                )
-            }
+            _uiState.update { it.copy(selectedCell = index, selectedCells = setOf(index), statusBanner = null) }
         }
     }
 
     fun startDragSelection(index: Int) {
-        val state = _uiState.value
-        if (state.isPaused || state.isCompleted || state.isGameOver || state.puzzle == null) return
-        _uiState.update {
-            it.copy(
-                selectedCell = index,
-                selectedCells = setOf(index),
-                statusBanner = null
-            )
-        }
+        if (!_uiState.value.isInteractive()) return
+        _uiState.update { it.copy(selectedCell = index, selectedCells = setOf(index), statusBanner = null) }
     }
 
     fun extendDragSelection(index: Int) {
         val state = _uiState.value
-        if (state.isPaused || state.isCompleted || state.isGameOver || state.puzzle == null) return
-        if (index in state.selectedCells) return
-        _uiState.update {
-            it.copy(
-                selectedCell = index,
-                selectedCells = it.selectedCells + index
-            )
-        }
+        if (!state.isInteractive() || index in state.selectedCells) return
+        _uiState.update { it.copy(selectedCell = index, selectedCells = it.selectedCells + index) }
     }
 
     fun onDigitKeyTap(digit: Int) {
         val state = _uiState.value
-        if (state.isPaused || state.isCompleted || state.isGameOver || state.puzzle == null) return
+        if (!state.isInteractive()) return
 
         if (_prefs.value.digitFirstDefault) {
-            // If user drag-selected multiple cells in Notes mode, batch-toggle the note and activate digit
             if (state.selectedCells.size > 1 && state.isNotesMode) {
                 _uiState.update { it.copy(lockedDigit = digit, isEraseMode = false, statusBanner = null) }
                 inputDigit(digit)
             } else {
-                // Toggle active digit (tap again to return to clear state)
-                _uiState.update {
-                    it.copy(
-                        lockedDigit = if (it.lockedDigit == digit) null else digit,
-                        isEraseMode = false,
-                        statusBanner = null
-                    )
-                }
-            }
-        } else {
-            // Cell-First mode: if a digit is locked, toggle/switch lock; otherwise input into selected cell
-            if (state.lockedDigit != null) {
                 toggleDigitLock(digit)
-            } else {
-                _uiState.update { it.copy(isEraseMode = false) }
-                inputDigit(digit)
             }
+        } else if (state.lockedDigit != null) {
+            toggleDigitLock(digit)
+        } else {
+            _uiState.update { it.copy(isEraseMode = false) }
+            inputDigit(digit)
         }
     }
 
     fun toggleDigitLock(digit: Int) {
-        _uiState.update { state ->
-            state.copy(
-                lockedDigit = if (state.lockedDigit == digit) null else digit,
-                isEraseMode = false,
-                statusBanner = null
-            )
+        _uiState.update {
+            it.copy(lockedDigit = if (it.lockedDigit == digit) null else digit, isEraseMode = false, statusBanner = null)
         }
     }
 
-    fun toggleNotesMode() {
-        _uiState.update { it.copy(isNotesMode = !it.isNotesMode) }
-    }
+    fun toggleNotesMode() = _uiState.update { it.copy(isNotesMode = !it.isNotesMode) }
 
     fun toggleZenMode() {
-        viewModelScope.launch {
-            prefsRepo.updateBool("zen_mode", !_prefs.value.zenModeEnabled)
-        }
+        viewModelScope.launch { prefsRepo.updateBool(BoolPref.ZEN_MODE, !_prefs.value.zenModeEnabled) }
     }
 
     fun applyCellColor(colorIndex: Int) {
         val state = _uiState.value
-        if (state.isPaused || state.isCompleted || state.isGameOver || state.puzzle == null) return
-        val targets = state.selectedCells.ifEmpty { state.selectedCell?.let { setOf(it) } ?: emptySet() }
+        if (!state.isInteractive()) return
+        val targets = state.activeTargets()
         if (targets.isEmpty()) return
-
-        val updated = state.cellColors.toMutableMap()
-        if (colorIndex <= 0) {
-            targets.forEach { updated.remove(it) }
-        } else {
-            val allAlreadyColor = targets.all { updated[it] == colorIndex }
-            if (allAlreadyColor) {
-                targets.forEach { updated.remove(it) }
-            } else {
-                targets.forEach { updated[it] = colorIndex }
-            }
-        }
-        if (updated == state.cellColors) return
-
-        pushUndo(
-            prevBoard = state.board,
-            newBoard = state.board,
-            prevNotes = state.notes,
-            newNotes = state.notes,
-            prevColors = state.cellColors,
-            newColors = updated,
-            focusCell = state.selectedCell
-        )
-        _uiState.update {
-            it.copy(
-                cellColors = updated,
-                canUndo = undoStack.isNotEmpty(),
-                canRedo = false
-            )
-        }
-        persistCurrentState()
+        val updated = BoardMutationOps.toggleCellColor(state.cellColors, targets, colorIndex) ?: return
+        commitMutation(newColors = updated, clearCoachHint = false, statusBanner = state.statusBanner)
     }
 
     fun inputDigit(digit: Int) {
         val state = _uiState.value
         val puzzle = state.puzzle ?: return
-        if (state.isPaused || state.isCompleted || state.isGameOver) return
-
-        val targets = state.selectedCells.ifEmpty { state.selectedCell?.let { setOf(it) } ?: emptySet() }
+        if (!state.isInteractive()) return
+        val targets = state.activeTargets()
         if (targets.isEmpty()) return
 
-        // Notes mode supports multi-cell batch toggling
         if (state.isNotesMode) {
-            val editableEmpty = targets.filter { puzzle.givens[it] == 0 && state.board[it] == 0 }
-            if (editableEmpty.isEmpty()) return
-            val updatedMap = state.notes.toMutableMap()
-            val allHaveDigit = editableEmpty.all { digit in updatedMap[it].orEmpty() }
-            for (cell in editableEmpty) {
-                val old = updatedMap[cell].orEmpty()
-                val next = if (allHaveDigit) old - digit else old + digit
-                if (next.isEmpty()) updatedMap.remove(cell) else updatedMap[cell] = next
-            }
-            pushUndo(
-                prevBoard = state.board,
-                newBoard = state.board,
-                prevNotes = state.notes,
-                newNotes = updatedMap,
-                prevColors = state.cellColors,
-                newColors = state.cellColors,
-                focusCell = state.selectedCell
-            )
-            emitSound(SoundEvent.NOTE)
-            _uiState.update {
-                it.copy(
-                    notes = updatedMap,
-                    canUndo = undoStack.isNotEmpty(),
-                    canRedo = false,
-                    coachHint = null
-                )
-            }
-            persistCurrentState()
+            val updatedNotes = BoardMutationOps.toggleNotesBatch(state.board, puzzle.givens, state.notes, targets, digit) ?: return
+            commitMutation(newNotes = updatedNotes, sound = SoundEvent.NOTE)
             return
         }
 
-        // Single-cell digit placement
         val cell = state.selectedCell ?: targets.first()
-        if (puzzle.givens[cell] != 0) return
-        val prevValue = state.board[cell]
-        if (prevValue == digit) return
+        if (puzzle.givens[cell] != 0 || state.board[cell] == digit) return
 
-        val newBoard = state.board.copyOf()
-        newBoard[cell] = digit
-        val updatedNotes = state.notes.toMutableMap()
-        updatedNotes.remove(cell)
-
-        if (_prefs.value.autoRemoveNotes) {
-            for (peer in BoardGeometry.peersOf(cell, puzzle.variant, puzzle.cages)) {
-                val peerNotes = updatedNotes[peer]
-                if (peerNotes != null && digit in peerNotes) {
-                    val nextPeerNotes = peerNotes - digit
-                    if (nextPeerNotes.isEmpty()) updatedNotes.remove(peer) else updatedNotes[peer] = nextPeerNotes
-                }
-            }
-        }
-
+        val (newBoard, updatedNotes) = BoardMutationOps.placeDigit(
+            state.board, state.notes, cell, digit, puzzle, _prefs.value.autoRemoveNotes
+        )
         val isMistake = digit != puzzle.solution[cell]
         val nextMistakes = if (isMistake) state.mistakes + 1 else state.mistakes
         val limitActive = _prefs.value.mistakeLimitEnabled && !state.unlimitedMistakesOverride
         val gameOver = limitActive && nextMistakes >= state.maxMistakes
-
-        val conflicts = BoardGeometry.findConflicts(newBoard, puzzle.variant, puzzle.cages)
         val solved = !gameOver && BoardGeometry.isBoardSolved(newBoard, puzzle.variant, puzzle.cages)
-
-        pushUndo(
-            prevBoard = state.board,
-            newBoard = newBoard,
-            prevNotes = state.notes,
-            newNotes = updatedNotes,
-            prevColors = state.cellColors,
-            newColors = state.cellColors,
-            focusCell = cell
-        )
-
         val houseCompleted = if (!isMistake && !solved) checkNewHouseCompletions(newBoard, puzzle) else false
-        when {
-            solved -> emitSound(SoundEvent.PUZZLE_COMPLETE)
-            isMistake -> emitSound(SoundEvent.MISTAKE)
-            houseCompleted -> emitSound(SoundEvent.HOUSE_COMPLETE)
-            else -> emitSound(SoundEvent.PLACE)
+        val sound = when {
+            solved -> SoundEvent.PUZZLE_COMPLETE
+            isMistake -> SoundEvent.MISTAKE
+            houseCompleted -> SoundEvent.HOUSE_COMPLETE
+            else -> SoundEvent.PLACE
         }
 
-        _uiState.update {
-            it.copy(
-                board = newBoard,
-                notes = updatedNotes,
-                conflicts = conflicts,
-                mistakes = nextMistakes,
-                isCompleted = solved,
-                isGameOver = gameOver,
-                canUndo = undoStack.isNotEmpty(),
-                canRedo = false,
-                coachHint = null,
-                statusBanner = null
-            )
-        }
-
-        if (solved) {
-            timerJob?.cancel()
-            viewModelScope.launch {
-                repository.recordCompletion(
-                    puzzle = puzzle,
-                    elapsedSeconds = _uiState.value.elapsedSeconds,
-                    mistakes = nextMistakes,
-                    hintsUsed = _uiState.value.hintsUsed,
-                    isWon = true
-                )
-            }
-        } else if (gameOver) {
-            timerJob?.cancel()
-            viewModelScope.launch {
-                repository.recordCompletion(
-                    puzzle = puzzle,
-                    elapsedSeconds = _uiState.value.elapsedSeconds,
-                    mistakes = nextMistakes,
-                    hintsUsed = _uiState.value.hintsUsed,
-                    isWon = false
-                )
-            }
-        } else {
-            persistCurrentState()
-        }
+        commitMutation(
+            newBoard = newBoard,
+            newNotes = updatedNotes,
+            focusCell = cell,
+            recomputeBoard = true,
+            nextMistakes = nextMistakes,
+            solved = solved,
+            gameOver = gameOver,
+            sound = sound
+        )
     }
 
     /**
@@ -575,329 +414,143 @@ class GameViewModel(
     fun eraseSelected() {
         val state = _uiState.value
         val puzzle = state.puzzle ?: return
-        if (state.isPaused || state.isCompleted || state.isGameOver) return
-
+        if (!state.isInteractive()) return
         if (state.isEraseMode) {
             _uiState.update { it.copy(isEraseMode = false) }
             return
         }
-
-        val targets = state.selectedCells.ifEmpty { state.selectedCell?.let { setOf(it) } ?: emptySet() }
-        val hasClosableContent = targets.any { cell ->
-            puzzle.givens[cell] == 0 && (state.board[cell] != 0 || state.notes.containsKey(cell))
-        }
-        if (hasClosableContent) {
+        val targets = state.activeTargets()
+        val hasClosable = targets.any { puzzle.givens[it] == 0 && (state.board[it] != 0 || state.notes.containsKey(it)) }
+        if (hasClosable) {
             eraseTargets(targets)
         } else {
-            _uiState.update {
-                it.copy(
-                    isEraseMode = true,
-                    lockedDigit = null,
-                    statusBanner = null
-                )
-            }
+            _uiState.update { it.copy(isEraseMode = true, lockedDigit = null, statusBanner = null) }
         }
     }
 
     private fun eraseTargets(targets: Set<Int>) {
         val state = _uiState.value
         val puzzle = state.puzzle ?: return
-        val editable = targets.filter { puzzle.givens[it] == 0 }
-        if (editable.isEmpty()) return
-
-        val newBoard = state.board.copyOf()
-        val updatedNotes = state.notes.toMutableMap()
-        var changed = false
-        for (cell in editable) {
-            if (newBoard[cell] != 0 || updatedNotes.containsKey(cell)) {
-                newBoard[cell] = 0
-                updatedNotes.remove(cell)
-                changed = true
-            }
-        }
-        if (!changed) return
-
-        val conflicts = BoardGeometry.findConflicts(newBoard, puzzle.variant, puzzle.cages)
+        val (newBoard, updatedNotes) = BoardMutationOps.eraseCells(state.board, puzzle.givens, state.notes, targets) ?: return
         completedHouseKeys = QoLHelpers.findCompletedHouses(newBoard, puzzle.variant, puzzle.cages).keys
-
-        pushUndo(
-            prevBoard = state.board,
-            newBoard = newBoard,
-            prevNotes = state.notes,
-            newNotes = updatedNotes,
-            prevColors = state.cellColors,
-            newColors = state.cellColors,
-            focusCell = state.selectedCell
-        )
-        _uiState.update {
-            it.copy(
-                board = newBoard,
-                notes = updatedNotes,
-                conflicts = conflicts,
-                canUndo = undoStack.isNotEmpty(),
-                canRedo = false,
-                coachHint = null
-            )
-        }
-        persistCurrentState()
+        commitMutation(newBoard = newBoard, newNotes = updatedNotes, recomputeBoard = true)
     }
 
-    /**
-     * Manual on-demand Fill Singles tool: fills all current naked singles in one undoable step.
-     */
+    /** Manual on-demand Fill Singles tool: fills all current naked singles in one undoable step. */
     fun fillNakedSingles() {
         val state = _uiState.value
         val puzzle = state.puzzle ?: return
-        if (state.isPaused || state.isCompleted || state.isGameOver) return
-
+        if (!state.isInteractive()) return
         if (state.conflicts.isNotEmpty()) {
             _uiState.update { it.copy(statusBanner = "Fix current conflicts before filling singles") }
             return
         }
-
-        val candidatesMap = BoardGeometry.computeAllCandidates(state.board, puzzle.variant, puzzle.cages)
-        val singles = candidatesMap.filter { (_, cands) -> cands.size == 1 }
-        if (singles.isEmpty()) {
+        val res = BoardMutationOps.fillNakedSingles(state.board, state.notes, puzzle, _prefs.value.autoRemoveNotes)
+        if (res == null) {
             _uiState.update { it.copy(statusBanner = "No naked singles available right now") }
             return
         }
-
-        val newBoard = state.board.copyOf()
-        val updatedNotes = state.notes.toMutableMap()
-        var placedCount = 0
-        for ((cell, cands) in singles) {
-            if (newBoard[cell] == 0) {
-                val digit = cands.first()
-                newBoard[cell] = digit
-                updatedNotes.remove(cell)
-                placedCount++
-                if (_prefs.value.autoRemoveNotes) {
-                    for (peer in BoardGeometry.peersOf(cell, puzzle.variant, puzzle.cages)) {
-                        val peerNotes = updatedNotes[peer]
-                        if (peerNotes != null && digit in peerNotes) {
-                            val next = peerNotes - digit
-                            if (next.isEmpty()) updatedNotes.remove(peer) else updatedNotes[peer] = next
-                        }
-                    }
-                }
-            }
+        val solved = BoardGeometry.isBoardSolved(res.board, puzzle.variant, puzzle.cages)
+        val houseCompleted = if (!solved) checkNewHouseCompletions(res.board, puzzle) else false
+        val sound = when {
+            solved -> SoundEvent.PUZZLE_COMPLETE
+            houseCompleted -> SoundEvent.HOUSE_COMPLETE
+            else -> SoundEvent.PLACE
         }
-        if (placedCount == 0) return
-
-        val conflicts = BoardGeometry.findConflicts(newBoard, puzzle.variant, puzzle.cages)
-        val solved = BoardGeometry.isBoardSolved(newBoard, puzzle.variant, puzzle.cages)
-        pushUndo(
-            prevBoard = state.board,
-            newBoard = newBoard,
-            prevNotes = state.notes,
-            newNotes = updatedNotes,
-            prevColors = state.cellColors,
-            newColors = state.cellColors,
-            focusCell = singles.keys.firstOrNull()
+        commitMutation(
+            newBoard = res.board,
+            newNotes = res.notes,
+            focusCell = res.firstCell,
+            recomputeBoard = true,
+            solved = solved,
+            sound = sound,
+            statusBanner = "Filled ${res.placedCount} naked single${if (res.placedCount == 1) "" else "s"}"
         )
-
-        val houseCompleted = if (!solved) checkNewHouseCompletions(newBoard, puzzle) else false
-        when {
-            solved -> emitSound(SoundEvent.PUZZLE_COMPLETE)
-            houseCompleted -> emitSound(SoundEvent.HOUSE_COMPLETE)
-            else -> emitSound(SoundEvent.PLACE)
-        }
-
-        _uiState.update {
-            it.copy(
-                board = newBoard,
-                notes = updatedNotes,
-                conflicts = conflicts,
-                isCompleted = solved,
-                canUndo = undoStack.isNotEmpty(),
-                canRedo = false,
-                coachHint = null,
-                statusBanner = "Filled $placedCount naked single${if (placedCount == 1) "" else "s"}"
-            )
-        }
-
-        if (solved) {
-            timerJob?.cancel()
-            viewModelScope.launch {
-                repository.recordCompletion(
-                    puzzle = puzzle,
-                    elapsedSeconds = _uiState.value.elapsedSeconds,
-                    mistakes = _uiState.value.mistakes,
-                    hintsUsed = _uiState.value.hintsUsed,
-                    isWon = true
-                )
-            }
-        } else {
-            persistCurrentState()
-        }
     }
 
     fun saveCheckpoint() {
         val state = _uiState.value
         if (state.puzzle == null || state.isCompleted || state.isGameOver) return
-        savedCheckpoint = BoardCheckpoint(
+        history.checkpoint = BoardCheckpoint(
             board = state.board.copyOf(),
             notes = state.notes.mapValues { it.value.toSet() },
             cellColors = state.cellColors.toMap()
         )
-        _uiState.update {
-            it.copy(
-                hasCheckpoint = true,
-                statusBanner = "Checkpoint saved"
-            )
-        }
+        _uiState.update { it.copy(hasCheckpoint = true, statusBanner = "Checkpoint saved") }
         persistCurrentState()
     }
 
     fun restoreCheckpoint() {
         val state = _uiState.value
         val puzzle = state.puzzle ?: return
-        val cp = savedCheckpoint ?: return
-        if (state.isPaused || state.isCompleted || state.isGameOver) return
-
+        val cp = history.checkpoint ?: return
+        if (!state.isInteractive()) return
         val restoredBoard = cp.board.copyOf()
-        val restoredNotes = cp.notes.mapValues { it.value.toSet() }
-        val restoredColors = cp.cellColors.toMap()
-
-        pushUndo(
-            prevBoard = state.board,
-            newBoard = restoredBoard,
-            prevNotes = state.notes,
-            newNotes = restoredNotes,
-            prevColors = state.cellColors,
-            newColors = restoredColors,
-            focusCell = state.selectedCell
-        )
-
         completedHouseKeys = QoLHelpers.findCompletedHouses(restoredBoard, puzzle.variant, puzzle.cages).keys
-        val conflicts = BoardGeometry.findConflicts(restoredBoard, puzzle.variant, puzzle.cages)
-
-        _uiState.update {
-            it.copy(
-                board = restoredBoard,
-                notes = restoredNotes,
-                cellColors = restoredColors,
-                conflicts = conflicts,
-                canUndo = undoStack.isNotEmpty(),
-                canRedo = false,
-                coachHint = null,
-                statusBanner = "Restored saved checkpoint"
-            )
-        }
-        persistCurrentState()
+        commitMutation(
+            newBoard = restoredBoard,
+            newNotes = cp.notes.mapValues { it.value.toSet() },
+            newColors = cp.cellColors.toMap(),
+            recomputeBoard = true,
+            statusBanner = "Restored saved checkpoint"
+        )
     }
 
     fun undo() {
         val state = _uiState.value
-        val puzzle = state.puzzle ?: return
-        if (undoStack.isEmpty() || state.isPaused || state.isCompleted || state.isGameOver) return
-
-        val entry = undoStack.removeLast()
-        redoStack.addLast(entry)
-
-        val restoredBoard = entry.prevBoard.copyOf()
-        val conflicts = BoardGeometry.findConflicts(restoredBoard, puzzle.variant, puzzle.cages)
-        completedHouseKeys = QoLHelpers.findCompletedHouses(restoredBoard, puzzle.variant, puzzle.cages).keys
-
-        _uiState.update {
-            it.copy(
-                board = restoredBoard,
-                notes = entry.prevNotes,
-                cellColors = entry.prevCellColors,
-                conflicts = conflicts,
-                selectedCell = entry.focusCell ?: it.selectedCell,
-                selectedCells = entry.focusCell?.let { c -> setOf(c) } ?: emptySet(),
-                canUndo = undoStack.isNotEmpty(),
-                canRedo = redoStack.isNotEmpty(),
-                coachHint = null
-            )
-        }
-        persistCurrentState()
+        if (!state.isInteractive()) return
+        val entry = history.undo() ?: return
+        applyHistorySnapshot(entry.prevBoard.copyOf(), entry.prevNotes, entry.prevCellColors, entry.focusCell)
     }
 
     fun redo() {
         val state = _uiState.value
-        val puzzle = state.puzzle ?: return
-        if (redoStack.isEmpty() || state.isPaused || state.isCompleted || state.isGameOver) return
+        if (!state.isInteractive()) return
+        val entry = history.redo() ?: return
+        applyHistorySnapshot(entry.newBoard.copyOf(), entry.newNotes, entry.newCellColors, entry.focusCell)
+    }
 
-        val entry = redoStack.removeLast()
-        undoStack.addLast(entry)
-
-        val nextBoard = entry.newBoard.copyOf()
-        val conflicts = BoardGeometry.findConflicts(nextBoard, puzzle.variant, puzzle.cages)
-        completedHouseKeys = QoLHelpers.findCompletedHouses(nextBoard, puzzle.variant, puzzle.cages).keys
-
+    private fun applyHistorySnapshot(
+        board: IntArray,
+        notes: Map<Int, Set<Int>>,
+        cellColors: Map<Int, Int>,
+        focusCell: Int?
+    ) {
+        val puzzle = _uiState.value.puzzle ?: return
+        val conflicts = BoardGeometry.findConflicts(board, puzzle.variant, puzzle.cages)
+        completedHouseKeys = QoLHelpers.findCompletedHouses(board, puzzle.variant, puzzle.cages).keys
         _uiState.update {
             it.copy(
-                board = nextBoard,
-                notes = entry.newNotes,
-                cellColors = entry.newCellColors,
+                board = board,
+                notes = notes,
+                cellColors = cellColors,
                 conflicts = conflicts,
-                selectedCell = entry.focusCell ?: it.selectedCell,
-                selectedCells = entry.focusCell?.let { c -> setOf(c) } ?: emptySet(),
-                canUndo = undoStack.isNotEmpty(),
-                canRedo = redoStack.isNotEmpty(),
+                selectedCell = focusCell ?: it.selectedCell,
+                selectedCells = focusCell?.let { c -> setOf(c) } ?: emptySet(),
+                canUndo = history.canUndo,
+                canRedo = history.canRedo,
                 coachHint = null
             )
         }
         persistCurrentState()
-    }
-
-    private fun pushUndo(
-        prevBoard: IntArray,
-        newBoard: IntArray,
-        prevNotes: Map<Int, Set<Int>>,
-        newNotes: Map<Int, Set<Int>>,
-        prevColors: Map<Int, Int>,
-        newColors: Map<Int, Int>,
-        focusCell: Int?
-    ) {
-        undoStack.addLast(
-            BoardSnapshotEntry(
-                prevBoard = prevBoard.copyOf(),
-                newBoard = newBoard.copyOf(),
-                prevNotes = prevNotes.mapValues { it.value.toSet() },
-                newNotes = newNotes.mapValues { it.value.toSet() },
-                prevCellColors = prevColors.toMap(),
-                newCellColors = newColors.toMap(),
-                focusCell = focusCell
-            )
-        )
-        if (undoStack.size > 150) {
-            undoStack.removeFirst()
-        }
-        redoStack.clear()
     }
 
     fun autoFillCandidates() {
         val state = _uiState.value
         val puzzle = state.puzzle ?: return
-        if (state.isPaused || state.isCompleted || state.isGameOver) return
+        if (!state.isInteractive()) return
         val computed = BoardGeometry.computeAllCandidates(state.board, puzzle.variant, puzzle.cages)
-        pushUndo(
-            prevBoard = state.board,
-            newBoard = state.board,
-            prevNotes = state.notes,
+        commitMutation(
             newNotes = computed,
-            prevColors = state.cellColors,
-            newColors = state.cellColors,
-            focusCell = state.selectedCell
+            clearCoachHint = false,
+            statusBanner = "Pencil marks filled for all empty cells"
         )
-        _uiState.update {
-            it.copy(
-                notes = computed,
-                canUndo = undoStack.isNotEmpty(),
-                canRedo = false,
-                statusBanner = "Pencil marks filled for all empty cells"
-            )
-        }
-        persistCurrentState()
     }
 
     fun requestCoachHint() {
         val state = _uiState.value
         val puzzle = state.puzzle ?: return
-        if (state.isPaused || state.isCompleted || state.isGameOver) return
+        if (!state.isInteractive()) return
 
         val existing = state.coachHint
         if (existing != null && !existing.revealedStep2) {
@@ -905,37 +558,25 @@ class GameViewModel(
             return
         }
 
-        val hint = LogicalCoachEngine.findNextHint(
-            board = state.board,
-            solution = puzzle.solution,
-            variant = puzzle.variant,
-            cages = puzzle.cages,
-            userNotes = state.notes
-        )
-        if (hint != null) {
-            val focus = hint.primaryCells.firstOrNull()
-            _uiState.update {
-                it.copy(
-                    coachHint = hint,
-                    hintsUsed = it.hintsUsed + 1,
-                    selectedCell = focus ?: it.selectedCell,
-                    selectedCells = focus?.let { c -> setOf(c) } ?: it.selectedCells,
-                    statusBanner = null
-                )
-            }
-            persistCurrentState()
+        val hint = LogicalCoachEngine.findNextHint(state.board, puzzle.solution, puzzle.variant, puzzle.cages, state.notes) ?: return
+        val focus = hint.primaryCells.firstOrNull()
+        _uiState.update {
+            it.copy(
+                coachHint = hint,
+                hintsUsed = it.hintsUsed + 1,
+                selectedCell = focus ?: it.selectedCell,
+                selectedCells = focus?.let { c -> setOf(c) } ?: it.selectedCells,
+                statusBanner = null
+            )
         }
+        persistCurrentState()
     }
 
     fun revealCoachStep2() {
-        _uiState.update { state ->
-            state.coachHint?.let { state.copy(coachHint = it.copy(revealedStep2 = true)) } ?: state
-        }
+        _uiState.update { s -> s.coachHint?.let { s.copy(coachHint = it.copy(revealedStep2 = true)) } ?: s }
     }
 
-    fun dismissCoachHint() {
-        _uiState.update { it.copy(coachHint = null) }
-    }
+    fun dismissCoachHint() = _uiState.update { it.copy(coachHint = null) }
 
     fun applyCoachHint() {
         val state = _uiState.value
@@ -944,44 +585,15 @@ class GameViewModel(
 
         if (hint.placementCell != null && hint.targetDigit != null) {
             _uiState.update {
-                it.copy(
-                    selectedCell = hint.placementCell,
-                    selectedCells = setOf(hint.placementCell),
-                    isNotesMode = false,
-                    coachHint = null
-                )
+                it.copy(selectedCell = hint.placementCell, selectedCells = setOf(hint.placementCell), isNotesMode = false, coachHint = null)
             }
             inputDigit(hint.targetDigit)
         } else if (hint.eliminations.isNotEmpty()) {
-            val baseNotes = if (state.notes.isEmpty()) {
-                BoardGeometry.computeAllCandidates(state.board, puzzle.variant, puzzle.cages).toMutableMap()
-            } else {
-                state.notes.toMutableMap()
-            }
-            for ((cell, removedDigits) in hint.eliminations) {
-                val current = baseNotes[cell] ?: BoardGeometry.candidatesForCell(state.board, cell, puzzle.variant, puzzle.cages)
-                val remaining = current - removedDigits
-                if (remaining.isEmpty()) baseNotes.remove(cell) else baseNotes[cell] = remaining
-            }
-            pushUndo(
-                prevBoard = state.board,
-                newBoard = state.board,
-                prevNotes = state.notes,
-                newNotes = baseNotes,
-                prevColors = state.cellColors,
-                newColors = state.cellColors,
-                focusCell = state.selectedCell
+            val updatedNotes = BoardMutationOps.applyCandidateEliminations(state.board, state.notes, hint.eliminations, puzzle)
+            commitMutation(
+                newNotes = updatedNotes,
+                statusBanner = "Eliminated candidates via ${hint.technique.displayName}"
             )
-            _uiState.update {
-                it.copy(
-                    notes = baseNotes,
-                    canUndo = undoStack.isNotEmpty(),
-                    canRedo = false,
-                    coachHint = null,
-                    statusBanner = "Eliminated candidates via ${hint.technique.displayName}"
-                )
-            }
-            persistCurrentState()
         }
     }
 
@@ -991,51 +603,27 @@ class GameViewModel(
     }
 
     fun continueUnlimitedAfterGameOver() {
-        _uiState.update {
-            it.copy(
-                isGameOver = false,
-                unlimitedMistakesOverride = true
-            )
-        }
+        _uiState.update { it.copy(isGameOver = false, unlimitedMistakesOverride = true) }
         startTimer()
     }
 
     fun restartCurrentPuzzle() {
         val puzzle = _uiState.value.puzzle ?: return
         resetInternalState()
-        val freshBoard = puzzle.givens.copyOf()
-        completedHouseKeys = QoLHelpers.findCompletedHouses(freshBoard, puzzle.variant, puzzle.cages).keys
-        _uiState.value = GameUiState(
-            isLoading = false,
-            puzzle = puzzle,
-            board = freshBoard,
-            statusBanner = "Puzzle restarted"
-        )
-        persistCurrentState()
-        startTimer()
+        activatePuzzle(puzzle = puzzle, statusBanner = "Puzzle restarted", persist = true)
     }
 
     fun exportGivensString(): String? = _uiState.value.puzzle?.let { QoLHelpers.exportBoardString(it.givens) }
 
-    fun exportCurrentBoardString(): String? {
-        val board = _uiState.value.board
-        return if (board.isEmpty()) null else QoLHelpers.exportBoardString(board)
-    }
+    fun exportCurrentBoardString(): String? = _uiState.value.board.takeIf { it.isNotEmpty() }?.let(QoLHelpers::exportBoardString)
 
     fun buildShareResultText(): String? {
         val state = _uiState.value
         val puzzle = state.puzzle ?: return null
-        return QoLHelpers.buildShareResultText(
-            puzzle = puzzle,
-            elapsedSeconds = state.elapsedSeconds,
-            mistakes = state.mistakes,
-            hintsUsed = state.hintsUsed
-        )
+        return QoLHelpers.buildShareResultText(puzzle, state.elapsedSeconds, state.mistakes, state.hintsUsed)
     }
 
-    fun showTransientBanner(message: String) {
-        _uiState.update { it.copy(statusBanner = message) }
-    }
+    fun showTransientBanner(message: String) = _uiState.update { it.copy(statusBanner = message) }
 
     fun persistCurrentState() {
         val state = _uiState.value
@@ -1047,7 +635,7 @@ class GameViewModel(
                 currentBoard = state.board,
                 notes = state.notes,
                 cellColors = state.cellColors,
-                checkpoint = savedCheckpoint,
+                checkpoint = history.checkpoint,
                 elapsedSeconds = state.elapsedSeconds,
                 mistakes = state.mistakes,
                 hintsUsed = state.hintsUsed
@@ -1066,8 +654,6 @@ class GameViewModel(
         private val prefsRepo: UserPreferencesRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return GameViewModel(repository, prefsRepo) as T
-        }
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = GameViewModel(repository, prefsRepo) as T
     }
 }

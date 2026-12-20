@@ -43,6 +43,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ascentdooku.sudoku.data.local.SavedGameEntity
@@ -68,9 +70,7 @@ fun HomeScreen(
     val todayIso = remember(today) { today.format(DateTimeFormatter.ISO_LOCAL_DATE) }
     val todayDisplay = remember(today) { today.format(DateTimeFormatter.ofPattern("EEE, MMM d")) }
     val isTodayDone = todayIso in completedDailyDates
-    val dailyStreak = remember(completedDailyDates, today) {
-        computeStreak(completedDailyDates, today)
-    }
+    val dailyStreak = remember(completedDailyDates, today) { computeStreak(completedDailyDates, today) }
 
     var selectedVariant by remember { mutableStateOf(SudokuVariant.CLASSIC_9X9) }
     var selectedDifficulty by remember { mutableStateOf(Difficulty.MEDIUM) }
@@ -81,254 +81,52 @@ fun HomeScreen(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // Editorial Masthead
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "ASCENTDOOKU",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Sharpen your logic.",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Text("ASCENTDOOKU", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                Text("Sharpen your logic.", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             }
         }
 
-        // Daily Puzzle Hero Card
         item {
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                ),
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CalendarMonth,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Column {
-                                Text(
-                                    text = "Daily Challenge",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Text(
-                                    text = todayDisplay,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                )
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocalFireDepartment,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.secondary
-                                )
-                                Text(
-                                    text = "$dailyStreak day streak",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (isTodayDone) {
-                                "Completed today! Replay or check Stats for past dailies."
-                            } else {
-                                "A curated deterministic puzzle synced to today's date."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.9f),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Button(onClick = { onStartDaily(todayIso) }) {
-                            Icon(
-                                imageVector = if (isTodayDone) Icons.Rounded.CheckCircle else Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (isTodayDone) "Replay" else "Play")
-                        }
-                    }
-                }
-            }
+            DailyHeroCard(todayDisplay, dailyStreak, isTodayDone) { onStartDaily(todayIso) }
         }
 
-        // Continue Playing strip
         if (savedGames.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Continue Playing",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("Continue Playing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(savedGames, key = { it.slotKey }) { saved ->
-                            val variant = runCatching { SudokuVariant.valueOf(saved.variantName) }.getOrNull()
-                            val diff = runCatching { Difficulty.valueOf(saved.difficultyName) }.getOrNull()
-                            OutlinedCard(
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .width(190.dp)
-                                    .clickable { onResumeGame(saved.slotKey) }
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = if (saved.dailyDate != null) "Daily • ${saved.dailyDate}" else (variant?.displayName ?: saved.variantName),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "${diff?.displayName ?: saved.difficultyName} • ${formatTime(saved.elapsedSeconds)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = "Resume",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                            }
+                            SavedGameCard(saved) { onResumeGame(saved.slotKey) }
                         }
                     }
                 }
             }
         }
 
-        // Variant Picker
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Choose Variant",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SudokuVariant.entries.forEach { variant ->
-                        val isSelected = selectedVariant == variant
-                        OutlinedCard(
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(
-                                width = if (isSelected) 2.dp else 1.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                            ),
-                            colors = CardDefaults.outlinedCardColors(
-                                containerColor = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                                } else {
-                                    MaterialTheme.colorScheme.surface
-                                }
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    selectedVariant = variant
-                                    if (selectedDifficulty !in variant.supportedDifficulties) {
-                                        selectedDifficulty = variant.supportedDifficulties.last()
-                                    }
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = variant.displayName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = variant.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
+                Text("Choose Variant", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                SudokuVariant.entries.forEach { variant ->
+                    VariantSelectorCard(
+                        variant = variant,
+                        selected = selectedVariant == variant,
+                        onClick = {
+                            selectedVariant = variant
+                            if (selectedDifficulty !in variant.supportedDifficulties) {
+                                selectedDifficulty = variant.supportedDifficulties.last()
                             }
                         }
-                    }
+                    )
                 }
             }
         }
 
-        // Difficulty Chips + Start Button
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Difficulty",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                Text("Difficulty", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     selectedVariant.supportedDifficulties.forEach { diff ->
                         FilterChip(
                             selected = selectedDifficulty == diff,
@@ -340,9 +138,7 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(4.dp))
                 Button(
                     onClick = { onStartNewGame(selectedVariant, selectedDifficulty) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Text(
@@ -354,74 +150,24 @@ fun HomeScreen(
             }
         }
 
-        // Import / Custom Puzzle Card
         item {
-            OutlinedCard(
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showCustomDialog = true }
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FileUpload,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(26.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Import or Create Custom Puzzle",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Paste an 81-char Sudoku string or tap cells to enter your own puzzle.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
+            HomePromoCard(
+                icon = Icons.Rounded.FileUpload,
+                iconTint = MaterialTheme.colorScheme.primary,
+                title = "Import or Create Custom Puzzle",
+                subtitle = "Paste an 81-char Sudoku string or tap cells to enter your own puzzle.",
+                onClick = { showCustomDialog = true }
+            )
         }
 
-        // Guidebook Quick Promo
         item {
-            OutlinedCard(
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenGuidebook)
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.School,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(28.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Strategy Guidebook & Drills",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Master X-Wing, XY-Wing, Killer Rule of 45 & practice on live boards.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
+            HomePromoCard(
+                icon = Icons.Rounded.School,
+                iconTint = MaterialTheme.colorScheme.secondary,
+                title = "Strategy Guidebook & Drills",
+                subtitle = "Master X-Wing, XY-Wing, Killer Rule of 45 & practice on live boards.",
+                onClick = onOpenGuidebook
+            )
         }
     }
 
@@ -436,12 +182,138 @@ fun HomeScreen(
     }
 }
 
+@Composable
+private fun DailyHeroCard(todayDisplay: String, dailyStreak: Int, isTodayDone: Boolean, onPlay: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Column {
+                        Text("Daily Challenge", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(todayDisplay, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+                    }
+                }
+                Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
+                        Text("$dailyStreak day streak", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isTodayDone) "Completed today! Replay or check Stats for past dailies."
+                    else "A curated deterministic puzzle synced to today's date.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.9f),
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Button(onClick = onPlay) {
+                    Icon(if (isTodayDone) Icons.Rounded.CheckCircle else Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (isTodayDone) "Replay" else "Play")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavedGameCard(saved: SavedGameEntity, onClick: () -> Unit) {
+    val variant = runCatching { SudokuVariant.valueOf(saved.variantName) }.getOrNull()
+    val diff = runCatching { Difficulty.valueOf(saved.difficultyName) }.getOrNull()
+    OutlinedCard(
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.width(190.dp).clickable(onClick = onClick)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = if (saved.dailyDate != null) "Daily • ${saved.dailyDate}" else (variant?.displayName ?: saved.variantName),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "${diff?.displayName ?: saved.difficultyName} • ${formatTime(saved.elapsedSeconds)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                Text("Resume", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun VariantSelectorCard(variant: SudokuVariant, selected: Boolean, onClick: () -> Unit) {
+    OutlinedCard(
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+        ),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            else MaterialTheme.colorScheme.surface
+        ),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(variant.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(variant.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (selected) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomePromoCard(icon: ImageVector, iconTint: Color, title: String, subtitle: String, onClick: () -> Unit) {
+    OutlinedCard(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(28.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
 private fun computeStreak(completedIsoDates: Set<String>, today: LocalDate): Int {
     var streak = 0
     var cursor = today
-    if (cursor.format(DateTimeFormatter.ISO_LOCAL_DATE) !in completedIsoDates) {
-        cursor = cursor.minusDays(1)
-    }
+    if (cursor.format(DateTimeFormatter.ISO_LOCAL_DATE) !in completedIsoDates) cursor = cursor.minusDays(1)
     while (cursor.format(DateTimeFormatter.ISO_LOCAL_DATE) in completedIsoDates) {
         streak++
         cursor = cursor.minusDays(1)
@@ -449,8 +321,4 @@ private fun computeStreak(completedIsoDates: Set<String>, today: LocalDate): Int
     return streak
 }
 
-fun formatTime(totalSeconds: Long): String {
-    val mins = totalSeconds / 60
-    val secs = totalSeconds % 60
-    return "%02d:%02d".format(mins, secs)
-}
+fun formatTime(totalSeconds: Long): String = "%02d:%02d".format(totalSeconds / 60, totalSeconds % 60)

@@ -31,11 +31,8 @@ data class SavedGameSnapshot(
 class SudokuRepository(private val dao: SudokuDao) {
 
     fun observeSavedGames(): Flow<List<SavedGameEntity>> = dao.observeSavedGames()
-
     fun observeAllRecords(): Flow<List<GameRecordEntity>> = dao.observeAllRecords()
-
     fun observeCompletedDailyDates(): Flow<List<String>> = dao.observeCompletedDailyDates()
-
     fun observeDrillProgress(): Flow<List<DrillProgressEntity>> = dao.observeDrillProgress()
 
     suspend fun loadSavedGame(slotKey: String): SavedGameSnapshot? {
@@ -96,9 +93,7 @@ class SudokuRepository(private val dao: SudokuDao) {
         )
     }
 
-    suspend fun clearSavedGame(slotKey: String) {
-        dao.deleteSavedGame(slotKey)
-    }
+    suspend fun clearSavedGame(slotKey: String) = dao.deleteSavedGame(slotKey)
 
     suspend fun recordCompletion(
         puzzle: SudokuPuzzle,
@@ -120,103 +115,75 @@ class SudokuRepository(private val dao: SudokuDao) {
                 completedAt = System.currentTimeMillis()
             )
         )
-        if (isWon) {
-            dao.deleteSavedGame(puzzle.slotKey)
-        }
+        if (isWon) dao.deleteSavedGame(puzzle.slotKey)
     }
 
     suspend fun markDrillCompleted(guideId: String, attempts: Int) {
-        dao.upsertDrillProgress(
-            DrillProgressEntity(
-                guideId = guideId,
-                completedAt = System.currentTimeMillis(),
-                attempts = attempts
-            )
-        )
+        dao.upsertDrillProgress(DrillProgressEntity(guideId, System.currentTimeMillis(), attempts))
     }
 
     companion object {
+        private inline fun <V> decodeSemicolonMap(encoded: String, parseValue: (String) -> V?): Map<Int, V> {
+            if (encoded.isBlank()) return emptyMap()
+            return LinkedHashMap<Int, V>().apply {
+                for (part in encoded.split(";")) {
+                    val sep = part.indexOf(':')
+                    if (sep <= 0) continue
+                    val key = part.substring(0, sep).toIntOrNull() ?: continue
+                    val value = parseValue(part.substring(sep + 1)) ?: continue
+                    put(key, value)
+                }
+            }
+        }
+
         fun encodeIntArray(arr: IntArray): String = arr.joinToString(",")
 
         fun decodeIntArray(csv: String): IntArray =
             if (csv.isBlank()) IntArray(0) else csv.split(",").mapNotNull { it.toIntOrNull() }.toIntArray()
 
         fun encodeNotes(notes: Map<Int, Set<Int>>): String =
-            notes.entries
-                .filter { it.value.isNotEmpty() }
-                .joinToString(";") { (cell, digits) ->
-                    "$cell:${digits.sorted().joinToString(",")}"
-                }
+            notes.entries.filter { it.value.isNotEmpty() }
+                .joinToString(";") { (cell, digits) -> "$cell:${digits.sorted().joinToString(",")}" }
 
-        fun decodeNotes(encoded: String): Map<Int, Set<Int>> {
-            if (encoded.isBlank()) return emptyMap()
-            val map = LinkedHashMap<Int, Set<Int>>()
-            for (part in encoded.split(";")) {
-                val kv = part.split(":")
-                if (kv.size == 2) {
-                    val cell = kv[0].toIntOrNull() ?: continue
-                    val digits = kv[1].split(",").mapNotNull { it.toIntOrNull() }.toSet()
-                    if (digits.isNotEmpty()) map[cell] = digits
-                }
-            }
-            return map
+        fun decodeNotes(encoded: String): Map<Int, Set<Int>> = decodeSemicolonMap(encoded) { raw ->
+            raw.split(",").mapNotNull { it.toIntOrNull() }.toSet().takeIf { it.isNotEmpty() }
         }
 
         fun encodeCages(cages: List<KillerCage>): String =
-            cages.joinToString(";") { cage ->
-                "${cage.id}|${cage.sum}|${cage.cells.joinToString(",")}"
-            }
+            cages.joinToString(";") { "${it.id}|${it.sum}|${it.cells.joinToString(",")}" }
 
         fun decodeCages(encoded: String): List<KillerCage> {
             if (encoded.isBlank()) return emptyList()
             return encoded.split(";").mapNotNull { part ->
-                val fields = part.split("|")
-                if (fields.size == 3) {
-                    val id = fields[0].toIntOrNull() ?: return@mapNotNull null
-                    val sum = fields[1].toIntOrNull() ?: return@mapNotNull null
-                    val cells = fields[2].split(",").mapNotNull { it.toIntOrNull() }
-                    KillerCage(id = id, sum = sum, cells = cells)
-                } else null
+                val f = part.split("|")
+                if (f.size != 3) return@mapNotNull null
+                val id = f[0].toIntOrNull() ?: return@mapNotNull null
+                val sum = f[1].toIntOrNull() ?: return@mapNotNull null
+                KillerCage(id = id, sum = sum, cells = f[2].split(",").mapNotNull { it.toIntOrNull() })
             }
         }
 
         fun encodeCellColors(colors: Map<Int, Int>): String =
-            colors.entries
-                .filter { it.value > 0 }
-                .joinToString(";") { (cell, colorIdx) -> "$cell:$colorIdx" }
+            colors.entries.filter { it.value > 0 }.joinToString(";") { (cell, idx) -> "$cell:$idx" }
 
-        fun decodeCellColors(encoded: String): Map<Int, Int> {
-            if (encoded.isBlank()) return emptyMap()
-            val map = LinkedHashMap<Int, Int>()
-            for (part in encoded.split(";")) {
-                val kv = part.split(":")
-                if (kv.size == 2) {
-                    val cell = kv[0].toIntOrNull() ?: continue
-                    val color = kv[1].toIntOrNull() ?: continue
-                    if (color > 0) map[cell] = color
-                }
-            }
-            return map
+        fun decodeCellColors(encoded: String): Map<Int, Int> = decodeSemicolonMap(encoded) { raw ->
+            raw.toIntOrNull()?.takeIf { it > 0 }
         }
 
-        fun encodeCheckpoint(cp: BoardCheckpoint?): String {
-            if (cp == null) return ""
-            return listOf(
-                encodeIntArray(cp.board),
-                encodeNotes(cp.notes),
-                encodeCellColors(cp.cellColors)
-            ).joinToString("#")
-        }
+        fun encodeCheckpoint(cp: BoardCheckpoint?): String = cp?.let {
+            "${encodeIntArray(it.board)}#${encodeNotes(it.notes)}#${encodeCellColors(it.cellColors)}"
+        } ?: ""
 
         fun decodeCheckpoint(encoded: String): BoardCheckpoint? {
             if (encoded.isBlank()) return null
             val parts = encoded.split("#")
             if (parts.size < 2) return null
-            val board = decodeIntArray(parts[0])
-            if (board.isEmpty()) return null
-            val notes = decodeNotes(parts[1])
-            val colors = if (parts.size >= 3) decodeCellColors(parts[2]) else emptyMap()
-            return BoardCheckpoint(board = board, notes = notes, cellColors = colors)
+            val board = decodeIntArray(parts[0]).takeIf { it.isNotEmpty() } ?: return null
+            return BoardCheckpoint(
+                board = board,
+                notes = decodeNotes(parts[1]),
+                cellColors = if (parts.size >= 3) decodeCellColors(parts[2]) else emptyMap()
+            )
         }
     }
 }

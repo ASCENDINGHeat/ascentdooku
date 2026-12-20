@@ -23,9 +23,38 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ascentdooku.sudoku.data.preferences.AppThemeStyle
 import com.ascentdooku.sudoku.data.preferences.BoardFontScale
+import com.ascentdooku.sudoku.data.preferences.BoolPref
 import com.ascentdooku.sudoku.data.preferences.DarkModePreference
 import com.ascentdooku.sudoku.data.preferences.KeypadLayout
 import com.ascentdooku.sudoku.data.preferences.UserPreferences
+
+private data class ToggleSpec(
+    val pref: BoolPref,
+    val title: String,
+    val subtitle: String,
+    val getter: (UserPreferences) -> Boolean
+)
+
+private val gameplayToggles = listOf(
+    ToggleSpec(BoolPref.MISTAKE_LIMIT, "3-Mistake Limit", "End game after 3 incorrect placements (can still continue unlimited)") { it.mistakeLimitEnabled },
+    ToggleSpec(BoolPref.LIVE_CONFLICT, "Live Conflict Highlighting", "Highlight duplicate digits and invalid Killer cage sums immediately") { it.liveConflictHighlight },
+    ToggleSpec(BoolPref.AUTO_REMOVE_NOTES, "Auto-Remove Pencil Marks", "Automatically clear matching notes from peer cells when placing a digit") { it.autoRemoveNotes },
+    ToggleSpec(BoolPref.KILLER_REMAINING, "Killer Cage Remaining Sum", "Show remaining target sum inside partially filled Killer cages") { it.killerCageRemainingHelper }
+)
+
+private val ergonomicsToggles = listOf(
+    ToggleSpec(BoolPref.PEER_HIGHLIGHT, "Peer Cell Highlighting", "Shade the active row, column, box, diagonal, or cage") { it.peerHighlight },
+    ToggleSpec(BoolPref.SAME_DIGIT_HIGHLIGHT, "Same-Digit Highlighting", "Emphasize all instances of the selected digit across the board") { it.sameDigitHighlight },
+    ToggleSpec(BoolPref.CANDIDATE_FILTER, "Candidate Digit Filter", "Highlight matching pencil-mark candidates whenever a digit is selected or locked") { it.candidateDigitFilter },
+    ToggleSpec(BoolPref.SHOW_REMAINING, "Remaining Digit Counts", "Display how many placements remain under each keypad button") { it.showRemainingCounts },
+    ToggleSpec(BoolPref.HIDE_COMPLETED, "Hide Completed Digits", "Fade out digits on the keypad once all 9 (or 6) are placed") { it.hideCompletedDigits },
+    ToggleSpec(BoolPref.DIGIT_FIRST, "Digit-First Mode", "Tap a number to highlight & toggle it, then tap cells to fill without deselecting. Turn off for Cell-First.") { it.digitFirstDefault },
+    ToggleSpec(BoolPref.SHOW_TIMER, "Show Timer", "Display elapsed time while playing") { it.showTimer },
+    ToggleSpec(BoolPref.HAPTICS, "Haptic Feedback", "Subtle tactile tap feedback on board & keypad interactions") { it.hapticsEnabled },
+    ToggleSpec(BoolPref.SOUND_EFFECTS, "Tactile Sound Effects", "Synthesized subtle tap, pencil tick, mistake thud, and completion chimes") { it.soundEffectsEnabled },
+    ToggleSpec(BoolPref.ZEN_MODE, "Zen Mode", "Hide timer, mistake counter, and Coach button for distraction-free solving") { it.zenModeEnabled },
+    ToggleSpec(BoolPref.KEEP_SCREEN_AWAKE, "Keep Screen Awake", "Prevent the display from sleeping while solving a puzzle") { it.keepScreenAwake }
+)
 
 @Composable
 fun SettingsScreen(
@@ -34,7 +63,7 @@ fun SettingsScreen(
     onSelectDarkMode: (DarkModePreference) -> Unit,
     onSelectKeypadLayout: (KeypadLayout) -> Unit,
     onSelectBoardFontScale: (BoardFontScale) -> Unit,
-    onToggleSetting: (String, Boolean) -> Unit,
+    onToggleSetting: (BoolPref, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -43,21 +72,12 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item {
-            Text(
-                text = "Appearance & QoL",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
+            Text("Appearance & QoL", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
 
-        // Theme Picker
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Color Palette",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                SectionHeader("Color Palette")
                 AppThemeStyle.entries.forEach { style ->
                     val selected = prefs.themeStyle == style
                     OutlinedCard(
@@ -66,189 +86,72 @@ fun SettingsScreen(
                             width = if (selected) 2.dp else 1.dp,
                             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
                         ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectTheme(style) }
+                        modifier = Modifier.fillMaxWidth().clickable { onSelectTheme(style) }
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Text(style.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = style.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Text(style.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
             }
         }
 
-        // Dark Mode Selector
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Brightness Mode",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DarkModePreference.entries.forEach { mode ->
-                        FilterChip(
-                            selected = prefs.darkMode == mode,
-                            onClick = { onSelectDarkMode(mode) },
-                            label = { Text(mode.displayName) }
-                        )
-                    }
-                }
-            }
-        }
-
-        // Keypad Layout & Font Scale
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Keypad Layout",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    KeypadLayout.entries.forEach { layout ->
-                        FilterChip(
-                            selected = prefs.keypadLayout == layout,
-                            onClick = { onSelectKeypadLayout(layout) },
-                            label = { Text(layout.displayName) }
-                        )
-                    }
-                }
-                Text(
-                    text = "Board Digit & Note Size",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BoardFontScale.entries.forEach { scale ->
-                        FilterChip(
-                            selected = prefs.boardFontScale == scale,
-                            onClick = { onSelectBoardFontScale(scale) },
-                            label = { Text(scale.displayName) }
-                        )
-                    }
-                }
-            }
-        }
-
-        // Gameplay Rules & Assistance
-        item {
-            Text(
-                text = "Gameplay Rules & Assistance",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+            EnumChipSelector(
+                title = "Brightness Mode",
+                entries = DarkModePreference.entries,
+                selected = prefs.darkMode,
+                label = { it.displayName },
+                onSelect = onSelectDarkMode
             )
         }
+
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                QoLToggleRow(
-                    title = "3-Mistake Limit",
-                    subtitle = "End game after 3 incorrect placements (can still continue unlimited)",
-                    checked = prefs.mistakeLimitEnabled,
-                    onCheckedChange = { onToggleSetting("mistake_limit", it) }
+                EnumChipSelector(
+                    title = "Keypad Layout",
+                    entries = KeypadLayout.entries,
+                    selected = prefs.keypadLayout,
+                    label = { it.displayName },
+                    onSelect = onSelectKeypadLayout
                 )
-                QoLToggleRow(
-                    title = "Live Conflict Highlighting",
-                    subtitle = "Highlight duplicate digits and invalid Killer cage sums immediately",
-                    checked = prefs.liveConflictHighlight,
-                    onCheckedChange = { onToggleSetting("live_conflict", it) }
-                )
-                QoLToggleRow(
-                    title = "Auto-Remove Pencil Marks",
-                    subtitle = "Automatically clear matching notes from peer cells when placing a digit",
-                    checked = prefs.autoRemoveNotes,
-                    onCheckedChange = { onToggleSetting("auto_remove_notes", it) }
-                )
-                QoLToggleRow(
-                    title = "Killer Cage Remaining Sum",
-                    subtitle = "Show remaining target sum inside partially filled Killer cages",
-                    checked = prefs.killerCageRemainingHelper,
-                    onCheckedChange = { onToggleSetting("killer_remaining", it) }
+                EnumChipSelector(
+                    title = "Board Digit & Note Size",
+                    entries = BoardFontScale.entries,
+                    selected = prefs.boardFontScale,
+                    label = { it.displayName },
+                    onSelect = onSelectBoardFontScale
                 )
             }
         }
 
-        // Board & Input QoL
-        item {
-            Text(
-                text = "Board & Input Ergonomics",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                QoLToggleRow(
-                    title = "Peer Cell Highlighting",
-                    subtitle = "Shade the active row, column, box, diagonal, or cage",
-                    checked = prefs.peerHighlight,
-                    onCheckedChange = { onToggleSetting("peer_highlight", it) }
-                )
-                QoLToggleRow(
-                    title = "Same-Digit Highlighting",
-                    subtitle = "Emphasize all instances of the selected digit across the board",
-                    checked = prefs.sameDigitHighlight,
-                    onCheckedChange = { onToggleSetting("same_digit_highlight", it) }
-                )
-                QoLToggleRow(
-                    title = "Candidate Digit Filter",
-                    subtitle = "Highlight matching pencil-mark candidates whenever a digit is selected or locked",
-                    checked = prefs.candidateDigitFilter,
-                    onCheckedChange = { onToggleSetting("candidate_filter", it) }
-                )
-                QoLToggleRow(
-                    title = "Remaining Digit Counts",
-                    subtitle = "Display how many placements remain under each keypad button",
-                    checked = prefs.showRemainingCounts,
-                    onCheckedChange = { onToggleSetting("show_remaining", it) }
-                )
-                QoLToggleRow(
-                    title = "Hide Completed Digits",
-                    subtitle = "Fade out digits on the keypad once all 9 (or 6) are placed",
-                    checked = prefs.hideCompletedDigits,
-                    onCheckedChange = { onToggleSetting("hide_completed", it) }
-                )
-                QoLToggleRow(
-                    title = "Digit-First Mode",
-                    subtitle = "Tap a number to highlight & toggle it, then tap cells to fill without deselecting. Turn off for Cell-First.",
-                    checked = prefs.digitFirstDefault,
-                    onCheckedChange = { onToggleSetting("digit_first", it) }
-                )
-                QoLToggleRow(
-                    title = "Show Timer",
-                    subtitle = "Display elapsed time while playing",
-                    checked = prefs.showTimer,
-                    onCheckedChange = { onToggleSetting("show_timer", it) }
-                )
-                QoLToggleRow(
-                    title = "Haptic Feedback",
-                    subtitle = "Subtle tactile tap feedback on board & keypad interactions",
-                    checked = prefs.hapticsEnabled,
-                    onCheckedChange = { onToggleSetting("haptics", it) }
-                )
-                QoLToggleRow(
-                    title = "Tactile Sound Effects",
-                    subtitle = "Synthesized subtle tap, pencil tick, mistake thud, and completion chimes",
-                    checked = prefs.soundEffectsEnabled,
-                    onCheckedChange = { onToggleSetting("sound_effects", it) }
-                )
-                QoLToggleRow(
-                    title = "Zen Mode",
-                    subtitle = "Hide timer, mistake counter, and Coach button for distraction-free solving",
-                    checked = prefs.zenModeEnabled,
-                    onCheckedChange = { onToggleSetting("zen_mode", it) }
-                )
-                QoLToggleRow(
-                    title = "Keep Screen Awake",
-                    subtitle = "Prevent the display from sleeping while solving a puzzle",
-                    checked = prefs.keepScreenAwake,
-                    onCheckedChange = { onToggleSetting("keep_screen_awake", it) }
+        item { ToggleSection("Gameplay Rules & Assistance", gameplayToggles, prefs, onToggleSetting) }
+        item { ToggleSection("Board & Input Ergonomics", ergonomicsToggles, prefs, onToggleSetting) }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+}
+
+@Composable
+private fun <T> EnumChipSelector(
+    title: String,
+    entries: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionHeader(title)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            entries.forEach { item ->
+                FilterChip(
+                    selected = item == selected,
+                    onClick = { onSelect(item) },
+                    label = { Text(label(item)) }
                 )
             }
         }
@@ -256,34 +159,32 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun QoLToggleRow(
+private fun ToggleSection(
     title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    specs: List<ToggleSpec>,
+    prefs: UserPreferences,
+    onToggleSetting: (BoolPref, Boolean) -> Unit
 ) {
-    OutlinedCard(
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionHeader(title)
+        specs.forEach { spec ->
+            val checked = spec.getter(prefs)
+            OutlinedCard(
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().clickable { onToggleSetting(spec.pref, !checked) }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(spec.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(spec.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = checked, onCheckedChange = { onToggleSetting(spec.pref, it) })
+                }
             }
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
         }
     }
 }

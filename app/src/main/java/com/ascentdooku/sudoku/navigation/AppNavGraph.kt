@@ -51,9 +51,7 @@ fun AppNavGraph(
 ) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
-    val gameViewModel: GameViewModel = viewModel(
-        factory = GameViewModel.Factory(repository, prefsRepo)
-    )
+    val gameViewModel: GameViewModel = viewModel(factory = GameViewModel.Factory(repository, prefsRepo))
 
     val savedGames by repository.observeSavedGames().collectAsState(initial = emptyList())
     val allRecords by repository.observeAllRecords().collectAsState(initial = emptyList())
@@ -62,12 +60,25 @@ fun AppNavGraph(
 
     val completedDailyDates = remember(completedDailyList) { completedDailyList.toSet() }
     val completedDrillIds = remember(drillProgress) { drillProgress.map { it.guideId }.toSet() }
-
     var pendingGuideId by remember { mutableStateOf<String?>(null) }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     val showBottomBar = currentRoute in TopTab.entries.map { it.route }
+
+    fun launchGame(start: () -> Unit) {
+        start()
+        navController.navigate("game")
+    }
+
+    fun navigateTopTab(tab: TopTab, restore: Boolean = true) {
+        if (tab != TopTab.GUIDEBOOK) pendingGuideId = null
+        navController.navigate(tab.route) {
+            popUpTo(TopTab.PLAY.route) { saveState = true }
+            launchSingleTop = true
+            restoreState = restore
+        }
+    }
 
     Scaffold(
         bottomBar = {
@@ -76,16 +87,7 @@ fun AppNavGraph(
                     TopTab.entries.forEach { tab ->
                         NavigationBarItem(
                             selected = currentRoute == tab.route,
-                            onClick = {
-                                if (currentRoute != tab.route) {
-                                    if (tab != TopTab.GUIDEBOOK) pendingGuideId = null
-                                    navController.navigate(tab.route) {
-                                        popUpTo(TopTab.PLAY.route) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                }
-                            },
+                            onClick = { if (currentRoute != tab.route) navigateTopTab(tab) },
                             icon = { Icon(tab.icon, contentDescription = tab.label) },
                             label = { Text(tab.label) }
                         )
@@ -103,28 +105,13 @@ fun AppNavGraph(
                 HomeScreen(
                     savedGames = savedGames,
                     completedDailyDates = completedDailyDates,
-                    onStartNewGame = { variant, difficulty ->
-                        gameViewModel.startNewGame(variant, difficulty)
-                        navController.navigate("game")
-                    },
-                    onStartCustomPuzzle = { puzzle ->
-                        gameViewModel.startCustomGame(puzzle)
-                        navController.navigate("game")
-                    },
-                    onResumeGame = { slotKey ->
-                        gameViewModel.resumeGame(slotKey)
-                        navController.navigate("game")
-                    },
-                    onStartDaily = { isoDate ->
-                        gameViewModel.startDailyGame(isoDate)
-                        navController.navigate("game")
-                    },
+                    onStartNewGame = { v, d -> launchGame { gameViewModel.startNewGame(v, d) } },
+                    onStartCustomPuzzle = { p -> launchGame { gameViewModel.startCustomGame(p) } },
+                    onResumeGame = { slot -> launchGame { gameViewModel.resumeGame(slot) } },
+                    onStartDaily = { date -> launchGame { gameViewModel.startDailyGame(date) } },
                     onOpenGuidebook = {
                         pendingGuideId = null
-                        navController.navigate(TopTab.GUIDEBOOK.route) {
-                            popUpTo(TopTab.PLAY.route) { saveState = true }
-                            launchSingleTop = true
-                        }
+                        navigateTopTab(TopTab.GUIDEBOOK, restore = false)
                     }
                 )
             }
@@ -146,9 +133,7 @@ fun AppNavGraph(
                     completedDrillIds = completedDrillIds,
                     initialGuideId = pendingGuideId,
                     onDrillCompleted = { guideId, attempts ->
-                        scope.launch {
-                            repository.markDrillCompleted(guideId, attempts)
-                        }
+                        scope.launch { repository.markDrillCompleted(guideId, attempts) }
                     }
                 )
             }
@@ -157,21 +142,18 @@ fun AppNavGraph(
                 StatsScreen(
                     records = allRecords,
                     completedDailyDates = completedDailyDates,
-                    onPlayDailyDate = { isoDate ->
-                        gameViewModel.startDailyGame(isoDate)
-                        navController.navigate("game")
-                    }
+                    onPlayDailyDate = { date -> launchGame { gameViewModel.startDailyGame(date) } }
                 )
             }
 
             composable(TopTab.SETTINGS.route) {
                 SettingsScreen(
                     prefs = prefs,
-                    onSelectTheme = { style -> scope.launch { prefsRepo.setThemeStyle(style) } },
-                    onSelectDarkMode = { mode -> scope.launch { prefsRepo.setDarkMode(mode) } },
-                    onSelectKeypadLayout = { layout -> scope.launch { prefsRepo.setKeypadLayout(layout) } },
-                    onSelectBoardFontScale = { scale -> scope.launch { prefsRepo.setBoardFontScale(scale) } },
-                    onToggleSetting = { key, value -> scope.launch { prefsRepo.updateBool(key, value) } }
+                    onSelectTheme = { scope.launch { prefsRepo.setThemeStyle(it) } },
+                    onSelectDarkMode = { scope.launch { prefsRepo.setDarkMode(it) } },
+                    onSelectKeypadLayout = { scope.launch { prefsRepo.setKeypadLayout(it) } },
+                    onSelectBoardFontScale = { scope.launch { prefsRepo.setBoardFontScale(it) } },
+                    onToggleSetting = { pref, v -> scope.launch { prefsRepo.updateBool(pref, v) } }
                 )
             }
         }

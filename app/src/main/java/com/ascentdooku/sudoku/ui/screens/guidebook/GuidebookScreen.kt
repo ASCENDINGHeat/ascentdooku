@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.sp
 import com.ascentdooku.sudoku.domain.guidebook.DrillMode
 import com.ascentdooku.sudoku.domain.guidebook.GuidebookCatalog
 import com.ascentdooku.sudoku.domain.guidebook.MiniDiagram
-import com.ascentdooku.sudoku.domain.guidebook.PracticeDrill
 import com.ascentdooku.sudoku.domain.guidebook.StrategyGuide
 import com.ascentdooku.sudoku.domain.guidebook.StrategyTier
 import com.ascentdooku.sudoku.ui.theme.LocalBoardColors
@@ -61,9 +60,7 @@ fun GuidebookScreen(
     onDrillCompleted: (guideId: String, attempts: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var activeGuide by remember(initialGuideId) {
-        mutableStateOf(initialGuideId?.let { GuidebookCatalog.byId(it) })
-    }
+    var activeGuide by remember(initialGuideId) { mutableStateOf(initialGuideId?.let(GuidebookCatalog::byId)) }
     var runningDrill by remember { mutableStateOf(false) }
 
     val guide = activeGuide
@@ -72,9 +69,7 @@ fun GuidebookScreen(
             PracticeDrillView(
                 guide = guide,
                 onBack = { runningDrill = false },
-                onCompleted = { attempts ->
-                    onDrillCompleted(guide.id, attempts)
-                },
+                onCompleted = { attempts -> onDrillCompleted(guide.id, attempts) },
                 modifier = modifier
             )
         } else {
@@ -99,11 +94,7 @@ fun GuidebookScreen(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Strategy Guidebook",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
+                Text("Strategy Guidebook", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(
                     text = "Learn human solving techniques from Fundamentals to XY-Wing & Killer Rule of 45, then test yourself with live interactive drills.",
                     style = MaterialTheme.typography.bodySmall,
@@ -114,14 +105,8 @@ fun GuidebookScreen(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Drill Mastery", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             Text("$done / $total completed", style = MaterialTheme.typography.labelMedium)
                         }
@@ -146,29 +131,17 @@ fun GuidebookScreen(
                     )
                 }
                 items(guidesInTier, key = { it.id }) { item ->
-                    val isDone = item.id in completedDrillIds
                     OutlinedCard(
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { activeGuide = item }
+                        modifier = Modifier.fillMaxWidth().clickable { activeGuide = item }
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 Text(
                                     text = item.summary,
                                     style = MaterialTheme.typography.bodySmall,
@@ -176,7 +149,7 @@ fun GuidebookScreen(
                                     maxLines = 2
                                 )
                             }
-                            if (isDone) {
+                            if (item.id in completedDrillIds) {
                                 Icon(
                                     imageVector = Icons.Rounded.CheckCircle,
                                     contentDescription = "Drill completed",
@@ -188,6 +161,35 @@ fun GuidebookScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun GuideSubHeader(eyebrow: String, title: String, eyebrowColor: Color, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+        }
+        Column {
+            Text(eyebrow, style = MaterialTheme.typography.labelSmall, color = eyebrowColor, fontWeight = FontWeight.Bold)
+            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun CandidateNoteRow(notes: Set<Int>, eliminated: Set<Int>, defaultColor: Color, conflictColor: Color) {
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        notes.sorted().forEach { d ->
+            val isElim = d in eliminated
+            Text(
+                text = d.toString(),
+                fontSize = 11.sp,
+                fontWeight = if (isElim) FontWeight.Bold else FontWeight.Medium,
+                textDecoration = if (isElim) TextDecoration.LineThrough else TextDecoration.None,
+                color = if (isElim) conflictColor else defaultColor
+            )
         }
     }
 }
@@ -205,66 +207,27 @@ private fun StrategyDetailView(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                }
-                Column {
-                    Text(
-                        text = guide.tier.displayName.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = guide.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-
-        item {
-            Text(text = guide.summary, style = MaterialTheme.typography.bodyMedium)
-        }
-
-        item {
-            MiniBoardDiagram(diagram = guide.diagram)
-        }
-
+        item { GuideSubHeader(guide.tier.displayName.uppercase(), guide.title, MaterialTheme.colorScheme.primary, onBack) }
+        item { Text(guide.summary, style = MaterialTheme.typography.bodyMedium) }
+        item { MiniBoardDiagram(guide.diagram) }
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "How to Spot It",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("How to Spot It", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     guide.howToSpot.forEachIndexed { i, step ->
-                        Text(
-                            text = "${i + 1}. $step",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        Text("${i + 1}. $step", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
         }
-
         item {
             Button(
                 onClick = onStartDrill,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null)
@@ -302,47 +265,19 @@ private fun MiniBoardDiagram(diagram: MiniDiagram) {
                             else -> boardColors.boardSurface
                         }
                         Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .aspectRatio(1f)
-                                .background(bg)
-                                .border(0.5.dp, boardColors.gridLineThin),
+                            modifier = Modifier.weight(1f).aspectRatio(1f).background(bg).border(0.5.dp, boardColors.gridLineThin),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (cell.value != 0) {
-                                Text(
-                                    text = cell.value.toString(),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 18.sp,
-                                    color = boardColors.givenText
-                                )
-                            } else if (cell.notes.isNotEmpty()) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    cell.notes.sorted().forEach { d ->
-                                        val isElim = d in cell.eliminatedNotes
-                                        Text(
-                                            text = d.toString(),
-                                            fontSize = 11.sp,
-                                            fontWeight = if (isElim) FontWeight.Bold else FontWeight.Medium,
-                                            textDecoration = if (isElim) TextDecoration.LineThrough else TextDecoration.None,
-                                            color = if (isElim) boardColors.conflictText else boardColors.userText
-                                        )
-                                    }
-                                }
+                            when {
+                                cell.value != 0 -> Text(cell.value.toString(), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = boardColors.givenText)
+                                cell.notes.isNotEmpty() -> CandidateNoteRow(cell.notes, cell.eliminatedNotes, boardColors.userText, boardColors.conflictText)
                             }
                         }
                     }
                 }
             }
         }
-        Text(
-            text = diagram.caption,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Text(diagram.caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -353,7 +288,7 @@ private fun PracticeDrillView(
     onCompleted: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val drill: PracticeDrill = guide.drill
+    val drill = guide.drill
     val boardColors = LocalBoardColors.current
     var selectedCell by remember { mutableStateOf<Int?>(null) }
     var attempts by remember { mutableIntStateOf(0) }
@@ -361,29 +296,10 @@ private fun PracticeDrillView(
     var solved by remember { mutableStateOf(false) }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+        modifier = modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-            }
-            Column {
-                Text(
-                    text = "PRACTICE DRILL",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = guide.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
+        GuideSubHeader("PRACTICE DRILL", guide.title, MaterialTheme.colorScheme.secondary, onBack)
 
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
@@ -398,7 +314,6 @@ private fun PracticeDrillView(
             )
         }
 
-        // Interactive 6x6 Practice Grid
         val n = drill.gridSize
         Column(
             modifier = Modifier
@@ -409,64 +324,35 @@ private fun PracticeDrillView(
                 .background(boardColors.boardSurface)
         ) {
             for (r in 0 until n) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     for (c in 0 until n) {
                         val idx = r * n + c
                         val given = drill.givens[idx]
-                        val isSelected = selectedCell == idx
-                        val isHighlighted = idx in drill.highlightCells
-                        val showPlacedAnswer = solved && drill.mode == DrillMode.PLACE_DIGIT && idx == drill.targetCell
-
+                        val showAnswer = solved && drill.mode == DrillMode.PLACE_DIGIT && idx == drill.targetCell
                         val bg = when {
-                            isSelected -> boardColors.selectedCell
-                            isHighlighted -> boardColors.coachPrimaryBg
+                            selectedCell == idx -> boardColors.selectedCell
+                            idx in drill.highlightCells -> boardColors.coachPrimaryBg
                             else -> boardColors.boardSurface
                         }
-
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxSize()
                                 .background(bg)
                                 .border(0.75.dp, boardColors.gridLineThin)
-                                .clickable(enabled = !solved && given == 0) {
-                                    selectedCell = idx
-                                    feedback = null
-                                },
+                                .clickable(enabled = !solved && given == 0) { selectedCell = idx; feedback = null },
                             contentAlignment = Alignment.Center
                         ) {
                             when {
-                                given != 0 -> Text(
-                                    text = given.toString(),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 20.sp,
-                                    color = boardColors.givenText
-                                )
-                                showPlacedAnswer -> Text(
-                                    text = drill.targetDigit.toString(),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 20.sp,
-                                    color = boardColors.userText
-                                )
+                                given != 0 -> Text(given.toString(), fontWeight = FontWeight.Bold, fontSize = 20.sp, color = boardColors.givenText)
+                                showAnswer -> Text(drill.targetDigit.toString(), fontWeight = FontWeight.Bold, fontSize = 20.sp, color = boardColors.userText)
                                 else -> {
                                     val cellNotes = drill.notes[idx].orEmpty()
                                     if (cellNotes.isNotEmpty()) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            cellNotes.sorted().forEach { d ->
-                                                val elimDone = solved && drill.mode == DrillMode.ELIMINATE_CANDIDATE &&
-                                                    idx == drill.targetCell && d == drill.targetDigit
-                                                Text(
-                                                    text = d.toString(),
-                                                    fontSize = 11.sp,
-                                                    textDecoration = if (elimDone) TextDecoration.LineThrough else TextDecoration.None,
-                                                    color = if (elimDone) boardColors.conflictText else boardColors.noteText
-                                                )
-                                            }
-                                        }
+                                        val elim = if (solved && drill.mode == DrillMode.ELIMINATE_CANDIDATE && idx == drill.targetCell) {
+                                            setOf(drill.targetDigit)
+                                        } else emptySet()
+                                        CandidateNoteRow(cellNotes, elim, boardColors.noteText, boardColors.conflictText)
                                     }
                                 }
                             }
@@ -493,18 +379,12 @@ private fun PracticeDrillView(
 
         if (!solved) {
             Text(
-                text = if (drill.mode == DrillMode.PLACE_DIGIT) {
-                    "Select the target cell, then tap the digit to place:"
-                } else {
-                    "Select the target cell, then tap the candidate digit to eliminate:"
-                },
+                text = if (drill.mode == DrillMode.PLACE_DIGIT) "Select the target cell, then tap the digit to place:"
+                else "Select the target cell, then tap the candidate digit to eliminate:",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (d in 1..n) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -520,19 +400,19 @@ private fun PracticeDrillView(
                                     return@clickable
                                 }
                                 attempts++
-                                if (sel == drill.targetCell && d == drill.targetDigit) {
-                                    solved = true
-                                    feedback = drill.successExplanation
-                                    onCompleted(attempts)
-                                } else if (sel != drill.targetCell) {
-                                    feedback = "Not quite — double-check which cell the pattern targets."
-                                } else {
-                                    feedback = "Right cell! Try a different digit."
+                                when {
+                                    sel == drill.targetCell && d == drill.targetDigit -> {
+                                        solved = true
+                                        feedback = drill.successExplanation
+                                        onCompleted(attempts)
+                                    }
+                                    sel != drill.targetCell -> feedback = "Not quite — double-check which cell the pattern targets."
+                                    else -> feedback = "Right cell! Try a different digit."
                                 }
                             }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(text = d.toString(), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Text(d.toString(), fontWeight = FontWeight.Bold, fontSize = 18.sp)
                         }
                     }
                 }
@@ -541,9 +421,7 @@ private fun PracticeDrillView(
             Spacer(modifier = Modifier.height(4.dp))
             Button(
                 onClick = onBack,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Text("Back to Strategy Guide", fontWeight = FontWeight.Bold)
