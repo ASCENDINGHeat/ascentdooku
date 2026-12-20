@@ -215,8 +215,8 @@ fun SettingsScreen(
                     onCheckedChange = { onToggleSetting("hide_completed", it) }
                 )
                 QoLToggleRow(
-                    title = "Digit-First Lock by Default",
-                    subtitle = "Start new games with digit-first placement mode active",
+                    title = "Digit-First Mode",
+                    subtitle = "Tap a number to highlight & toggle it, then tap cells to fill without deselecting. Turn off for Cell-First.",
                     checked = prefs.digitFirstDefault,
                     onCheckedChange = { onToggleSetting("digit_first", it) }
                 )

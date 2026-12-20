@@ -25,7 +25,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,6 +50,7 @@ data class GameUiState(
     val selectedCells: Set<Int> = emptySet(),
     val pulsingCells: Set<Int> = emptySet(),
     val lockedDigit: Int? = null,
+    val isEraseMode: Boolean = false,
     val isNotesMode: Boolean = false,
     val hasCheckpoint: Boolean = false,
     val mistakes: Int = 0,
@@ -100,7 +100,6 @@ class GameViewModel(
         resetInternalState()
         _uiState.value = GameUiState(isLoading = true)
         viewModelScope.launch {
-            val currentPrefs = prefsRepo.preferences.first()
             val puzzle = withContext(Dispatchers.Default) {
                 SudokuGenerator.generate(variant = variant, difficulty = difficulty)
             }
@@ -109,8 +108,7 @@ class GameViewModel(
             _uiState.value = GameUiState(
                 isLoading = false,
                 puzzle = puzzle,
-                board = board,
-                lockedDigit = if (currentPrefs.digitFirstDefault) 1 else null
+                board = board
             )
             persistCurrentState()
             startTimer()
@@ -120,14 +118,12 @@ class GameViewModel(
     fun startCustomGame(puzzle: SudokuPuzzle) {
         resetInternalState()
         viewModelScope.launch {
-            val currentPrefs = prefsRepo.preferences.first()
             val board = puzzle.givens.copyOf()
             completedHouseKeys = QoLHelpers.findCompletedHouses(board, puzzle.variant, puzzle.cages).keys
             _uiState.value = GameUiState(
                 isLoading = false,
                 puzzle = puzzle,
                 board = board,
-                lockedDigit = if (currentPrefs.digitFirstDefault) 1 else null,
                 statusBanner = "Custom puzzle loaded (unique solution verified)"
             )
             persistCurrentState()
@@ -276,10 +272,47 @@ class GameViewModel(
         val puzzle = state.puzzle ?: return
         if (state.isPaused || state.isCompleted || state.isGameOver) return
 
+        if (state.isEraseMode) {
+            _uiState.update {
+                it.copy(
+                    selectedCell = index,
+                    selectedCells = setOf(index),
+                    statusBanner = null
+                )
+            }
+            eraseTargets(setOf(index))
+            return
+        }
+
         val locked = state.lockedDigit
-        if (locked != null && puzzle.givens[index] == 0) {
-            _uiState.update { it.copy(selectedCell = index, selectedCells = setOf(index)) }
-            inputDigit(locked)
+        if (locked != null) {
+            val givenVal = puzzle.givens[index]
+            if (givenVal != 0) {
+                // Tapping a given cell switches the active highlight/digit to that given's number
+                _uiState.update {
+                    it.copy(
+                        selectedCell = index,
+                        selectedCells = setOf(index),
+                        lockedDigit = givenVal,
+                        statusBanner = null
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        selectedCell = index,
+                        selectedCells = setOf(index),
+                        statusBanner = null
+                    )
+                }
+                if (!state.isNotesMode && state.board[index] == locked) {
+                    // Tapping a user-filled cell with the same active digit clears it; keeps digit active
+                    eraseTargets(setOf(index))
+                } else {
+                    // Fills empty cell, overwrites different user digit, or toggles note; keeps digit active
+                    inputDigit(locked)
+                }
+            }
         } else {
             _uiState.update {
                 it.copy(
@@ -315,9 +348,43 @@ class GameViewModel(
         }
     }
 
+    fun onDigitKeyTap(digit: Int) {
+        val state = _uiState.value
+        if (state.isPaused || state.isCompleted || state.isGameOver || state.puzzle == null) return
+
+        if (_prefs.value.digitFirstDefault) {
+            // If user drag-selected multiple cells in Notes mode, batch-toggle the note and activate digit
+            if (state.selectedCells.size > 1 && state.isNotesMode) {
+                _uiState.update { it.copy(lockedDigit = digit, isEraseMode = false, statusBanner = null) }
+                inputDigit(digit)
+            } else {
+                // Toggle active digit (tap again to return to clear state)
+                _uiState.update {
+                    it.copy(
+                        lockedDigit = if (it.lockedDigit == digit) null else digit,
+                        isEraseMode = false,
+                        statusBanner = null
+                    )
+                }
+            }
+        } else {
+            // Cell-First mode: if a digit is locked, toggle/switch lock; otherwise input into selected cell
+            if (state.lockedDigit != null) {
+                toggleDigitLock(digit)
+            } else {
+                _uiState.update { it.copy(isEraseMode = false) }
+                inputDigit(digit)
+            }
+        }
+    }
+
     fun toggleDigitLock(digit: Int) {
         _uiState.update { state ->
-            state.copy(lockedDigit = if (state.lockedDigit == digit) null else digit)
+            state.copy(
+                lockedDigit = if (state.lockedDigit == digit) null else digit,
+                isEraseMode = false,
+                statusBanner = null
+            )
         }
     }
 
@@ -499,12 +566,42 @@ class GameViewModel(
         }
     }
 
+    /**
+     * Hybrid Erase:
+     * - If Erase mode is already ON, turns it OFF.
+     * - If Erase mode is OFF and an editable selected cell has a value or notes, clears it once.
+     * - Otherwise (nothing selected, or selected cell is empty/given), activates Erase mode (clears active digit).
+     */
     fun eraseSelected() {
         val state = _uiState.value
         val puzzle = state.puzzle ?: return
         if (state.isPaused || state.isCompleted || state.isGameOver) return
 
+        if (state.isEraseMode) {
+            _uiState.update { it.copy(isEraseMode = false) }
+            return
+        }
+
         val targets = state.selectedCells.ifEmpty { state.selectedCell?.let { setOf(it) } ?: emptySet() }
+        val hasClosableContent = targets.any { cell ->
+            puzzle.givens[cell] == 0 && (state.board[cell] != 0 || state.notes.containsKey(cell))
+        }
+        if (hasClosableContent) {
+            eraseTargets(targets)
+        } else {
+            _uiState.update {
+                it.copy(
+                    isEraseMode = true,
+                    lockedDigit = null,
+                    statusBanner = null
+                )
+            }
+        }
+    }
+
+    private fun eraseTargets(targets: Set<Int>) {
+        val state = _uiState.value
+        val puzzle = state.puzzle ?: return
         val editable = targets.filter { puzzle.givens[it] == 0 }
         if (editable.isEmpty()) return
 

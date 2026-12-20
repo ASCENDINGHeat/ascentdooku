@@ -52,7 +52,7 @@ data class UserPreferences(
     val soundEffectsEnabled: Boolean = false,
     val zenModeEnabled: Boolean = false,
     val keepScreenAwake: Boolean = true,
-    val digitFirstDefault: Boolean = false,
+    val digitFirstDefault: Boolean = true,
     val killerCageRemainingHelper: Boolean = true,
     val keypadLayout: KeypadLayout = KeypadLayout.SINGLE_ROW,
     val boardFontScale: BoardFontScale = BoardFontScale.STANDARD
@@ -103,7 +103,7 @@ class UserPreferencesRepository(private val context: Context) {
             soundEffectsEnabled = prefs[Keys.SOUND_EFFECTS] ?: false,
             zenModeEnabled = prefs[Keys.ZEN_MODE] ?: false,
             keepScreenAwake = prefs[Keys.KEEP_SCREEN_AWAKE] ?: true,
-            digitFirstDefault = prefs[Keys.DIGIT_FIRST] ?: false,
+            digitFirstDefault = prefs[Keys.DIGIT_FIRST] ?: true,
             killerCageRemainingHelper = prefs[Keys.KILLER_REMAINING] ?: true,
             keypadLayout = prefs[Keys.KEYPAD_LAYOUT]?.let {
                 runCatching { KeypadLayout.valueOf(it) }.getOrNull()

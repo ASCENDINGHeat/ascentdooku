@@ -45,7 +45,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lightbulb
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
@@ -446,7 +445,8 @@ fun GameScreen(
                 )
                 ToolbarButton(
                     icon = Icons.AutoMirrored.Rounded.Backspace,
-                    label = "Erase",
+                    label = if (state.isEraseMode) "Erase ON" else "Erase",
+                    active = state.isEraseMode,
                     onClick = { viewModel.eraseSelected() }
                 )
                 ToolbarButton(
@@ -597,9 +597,9 @@ fun GameScreen(
                                         modifier = Modifier.weight(1f),
                                         onTap = {
                                             if (prefs.hapticsEnabled) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             }
-                                            if (state.lockedDigit != null) viewModel.toggleDigitLock(d) else viewModel.inputDigit(d)
+                                            viewModel.onDigitKeyTap(d)
                                         },
                                         onLongPress = {
                                             if (prefs.hapticsEnabled) {
@@ -629,9 +629,9 @@ fun GameScreen(
                                 modifier = Modifier.weight(1f),
                                 onTap = {
                                     if (prefs.hapticsEnabled) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
-                                    if (state.lockedDigit != null) viewModel.toggleDigitLock(d) else viewModel.inputDigit(d)
+                                    viewModel.onDigitKeyTap(d)
                                 },
                                 onLongPress = {
                                     if (prefs.hapticsEnabled) {
@@ -646,10 +646,11 @@ fun GameScreen(
 
                 if (!prefs.zenModeEnabled) {
                     Text(
-                        text = if (state.lockedDigit != null) {
-                            "Digit ${state.lockedDigit} locked — tap cells to place, or tap another digit to switch"
-                        } else {
-                            "Tip: Long-press any digit to lock • Drag across cells to multi-select"
+                        text = when {
+                            state.isEraseMode -> "Erase mode active — tap cells to clear, or tap Erase / a digit to exit"
+                            state.lockedDigit != null -> "Digit ${state.lockedDigit} active — tap cells to fill/toggle, or tap ${state.lockedDigit} again to clear"
+                            prefs.digitFirstDefault -> "Tap a number to highlight & fill • Tap again to clear • Drag to multi-select"
+                            else -> "Cell-First mode — tap cell then digit • Long-press digit to lock"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -818,8 +819,8 @@ private fun DigitKeyButton(
 ) {
     val placedCount = board.count { it == digit }
     val remaining = (gridSize - placedCount).coerceAtLeast(0)
-    val isHidden = hideCompleted && remaining == 0
     val isLocked = lockedDigit == digit
+    val isHidden = hideCompleted && remaining == 0 && !isLocked
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -849,18 +850,16 @@ private fun DigitKeyButton(
                     fontWeight = FontWeight.Bold,
                     color = if (isLocked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                 )
-                if (isLocked) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = "Locked",
-                        modifier = Modifier.size(11.dp),
-                        tint = MaterialTheme.colorScheme.onPrimary
-                    )
-                } else if (showRemaining) {
+                if (showRemaining) {
                     Text(
                         text = remaining.toString(),
                         fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontWeight = if (isLocked) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isLocked) {
+                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                 }
             }
