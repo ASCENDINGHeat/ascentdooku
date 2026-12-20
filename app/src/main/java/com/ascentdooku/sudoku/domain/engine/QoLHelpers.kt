@@ -1,5 +1,6 @@
 package com.ascentdooku.sudoku.domain.engine
 
+import com.ascentdooku.sudoku.domain.model.CoachTechnique
 import com.ascentdooku.sudoku.domain.model.Difficulty
 import com.ascentdooku.sudoku.domain.model.KillerCage
 import com.ascentdooku.sudoku.domain.model.SudokuPuzzle
@@ -10,6 +11,22 @@ sealed class CustomPuzzleValidation {
     data class Valid(val puzzle: SudokuPuzzle) : CustomPuzzleValidation()
     data class Invalid(val reason: String) : CustomPuzzleValidation()
 }
+
+data class ChallengeTarget(
+    val targetSeconds: Long,
+    val targetMistakes: Int
+)
+
+data class ChallengePayload(
+    val variant: SudokuVariant,
+    val givens: IntArray,
+    val target: ChallengeTarget
+)
+
+data class PuzzleGrade(
+    val estimatedDifficulty: Difficulty,
+    val techniques: List<CoachTechnique>
+)
 
 object QoLHelpers {
 
@@ -226,5 +243,94 @@ object QoLHelpers {
             appendLine()
             append(gridLines)
         }
+    }
+
+    /** Builds a compact, paste-ready Challenge a Friend text containing the puzzle and ghost target. */
+    fun buildChallengeText(puzzle: SudokuPuzzle, elapsedSeconds: Long, mistakes: Int): String {
+        val timeStr = "%02d:%02d".format(elapsedSeconds / 60, elapsedSeconds % 60)
+        val code = "ASCENT|${puzzle.variant.name}|${exportBoardString(puzzle.givens)}|$elapsedSeconds|$mistakes"
+        return buildString {
+            appendLine("AscentDooku Challenge • ${puzzle.variant.displayName} (${puzzle.difficulty.displayName})")
+            appendLine("Can you beat $timeStr with $mistakes mistake${if (mistakes == 1) "" else "s"}?")
+            appendLine("Paste this code into Import Puzzle:")
+            append(code)
+        }
+    }
+
+    /** Detects and parses an `ASCENT|<VARIANT>|<givens>|<seconds>|<mistakes>` challenge string. */
+    fun parseChallengeText(raw: String): ChallengePayload? {
+        val line = raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("ASCENT|") } ?: return null
+        val parts = line.split('|')
+        if (parts.size != 5) return null
+        val variant = runCatching { SudokuVariant.valueOf(parts[1]) }.getOrNull() ?: return null
+        if (variant == SudokuVariant.KILLER_9X9) return null
+        val givens = parseBoardString(parts[2], variant) ?: return null
+        val seconds = parts[3].toLongOrNull()?.coerceAtLeast(0L) ?: return null
+        val mistakes = parts[4].toIntOrNull()?.coerceAtLeast(0) ?: return null
+        return ChallengePayload(variant, givens, ChallengeTarget(seconds, mistakes))
+    }
+
+    /**
+     * Simulates logical solving via [LogicalCoachEngine] to estimate difficulty and list
+     * the hardest human techniques required (excluding basic singles when advanced ones exist).
+     */
+    fun gradeCustomPuzzle(givens: IntArray, solution: IntArray, variant: SudokuVariant): PuzzleGrade {
+        val board = givens.copyOf()
+        val notes = BoardGeometry.computeAllCandidates(board, variant, emptyList()).toMutableMap()
+        val seenTechniques = LinkedHashSet<CoachTechnique>()
+        var neededGuess = false
+
+        for (step in 0 until 140) {
+            if (board.none { it == 0 }) break
+            val hint = LogicalCoachEngine.findNextHint(board, solution, variant, emptyList(), notes) ?: break
+            seenTechniques.add(hint.technique)
+            if (hint.technique == CoachTechnique.GUIDED_REVEAL) {
+                neededGuess = true
+            }
+            if (hint.placementCell != null && hint.targetDigit != null) {
+                val cell = hint.placementCell
+                val digit = hint.targetDigit
+                board[cell] = digit
+                notes.remove(cell)
+                for (peer in BoardGeometry.peersOf(cell, variant, emptyList())) {
+                    notes[peer]?.let { set ->
+                        if (digit in set) {
+                            val next = set - digit
+                            if (next.isEmpty()) notes.remove(peer) else notes[peer] = next
+                        }
+                    }
+                }
+            } else if (hint.eliminations.isNotEmpty()) {
+                for ((cell, elim) in hint.eliminations) {
+                    val cur = notes[cell] ?: continue
+                    val next = cur - elim
+                    if (next.isEmpty()) notes.remove(cell) else notes[cell] = next
+                }
+            } else {
+                break
+            }
+        }
+
+        val estimated = when {
+            neededGuess || CoachTechnique.XY_WING in seenTechniques ->
+                if (variant == SudokuVariant.MINI_6X6) Difficulty.HARD else Difficulty.MASTER
+            CoachTechnique.X_WING in seenTechniques ->
+                if (variant == SudokuVariant.MINI_6X6) Difficulty.HARD else Difficulty.EXPERT
+            CoachTechnique.NAKED_PAIR in seenTechniques ||
+                CoachTechnique.HIDDEN_PAIR in seenTechniques ||
+                CoachTechnique.POINTING_PAIR in seenTechniques ||
+                CoachTechnique.BOX_LINE_REDUCTION in seenTechniques -> Difficulty.HARD
+            CoachTechnique.HIDDEN_SINGLE in seenTechniques -> Difficulty.MEDIUM
+            else -> Difficulty.EASY
+        }
+
+        val notable = seenTechniques.filter {
+            it != CoachTechnique.NAKED_SINGLE &&
+                it != CoachTechnique.HIDDEN_SINGLE &&
+                it != CoachTechnique.GUIDED_REVEAL &&
+                it != CoachTechnique.FIX_MISTAKE
+        }
+        val summary = notable.ifEmpty { seenTechniques.filter { it != CoachTechnique.GUIDED_REVEAL }.take(2) }
+        return PuzzleGrade(estimatedDifficulty = estimated, techniques = summary)
     }
 }

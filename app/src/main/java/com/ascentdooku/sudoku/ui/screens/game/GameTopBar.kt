@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SelfImprovement
 import androidx.compose.material.icons.rounded.Settings
@@ -47,6 +49,8 @@ internal fun GameTopBar(
     onTogglePause: () -> Unit,
     onSaveCheckpoint: () -> Unit,
     onRestoreCheckpoint: () -> Unit,
+    onCheckBoard: () -> Unit,
+    onBacktrackSafe: () -> Unit,
     onCopyGivens: (Context) -> Unit,
     onCopyBoard: (Context) -> Unit,
     onRestart: () -> Unit,
@@ -100,6 +104,12 @@ internal fun GameTopBar(
                     expanded = showOverflowMenu,
                     onDismissRequest = { showOverflowMenu = false }
                 ) {
+                    OverflowItem("Check Board", Icons.AutoMirrored.Rounded.FactCheck) {
+                        showOverflowMenu = false; onCheckBoard()
+                    }
+                    OverflowItem("Backtrack to Last Safe", Icons.Rounded.Restore) {
+                        showOverflowMenu = false; onBacktrackSafe()
+                    }
                     OverflowItem("Save Checkpoint", Icons.Rounded.BookmarkAdd) {
                         showOverflowMenu = false; onSaveCheckpoint()
                     }

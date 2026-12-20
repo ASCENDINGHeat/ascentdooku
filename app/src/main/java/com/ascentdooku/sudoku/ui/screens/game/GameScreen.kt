@@ -39,9 +39,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ascentdooku.sudoku.data.preferences.KeypadLayout
 import com.ascentdooku.sudoku.domain.model.KillerCage
 import com.ascentdooku.sudoku.domain.model.SudokuVariant
 import com.ascentdooku.sudoku.ui.audio.SoundEffectsPlayer
+import com.ascentdooku.sudoku.ui.components.BoardErgonomicsConfig
 import com.ascentdooku.sudoku.ui.components.SudokuBoard
 import com.ascentdooku.sudoku.ui.screens.home.formatTime
 
@@ -60,6 +62,7 @@ fun GameScreen(
 
     var showToolsStrip by remember { mutableStateOf(false) }
     var showKillerCombosSheet by remember { mutableStateOf(false) }
+    var showReplayDialog by remember { mutableStateOf(false) }
     var struckCombos by remember { mutableStateOf<Map<Int, Set<String>>>(emptyMap()) }
 
     DisposableEffect(prefs.keepScreenAwake) {
@@ -97,6 +100,8 @@ fun GameScreen(
                 onTogglePause = viewModel::togglePause,
                 onSaveCheckpoint = viewModel::saveCheckpoint,
                 onRestoreCheckpoint = viewModel::restoreCheckpoint,
+                onCheckBoard = viewModel::checkBoard,
+                onBacktrackSafe = viewModel::backtrackToLastSafeState,
                 onCopyGivens = { ctx ->
                     viewModel.exportGivensString()?.let { str ->
                         copyToClipboard(ctx, "AscentDooku Puzzle", str)
@@ -134,12 +139,12 @@ fun GameScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = BoardErgonomicsConfig.boardHorizontalMargin, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (!prefs.zenModeEnabled) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -165,7 +170,7 @@ fun GameScreen(
             }
 
             Box(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
                 if (state.isPaused) {
@@ -197,12 +202,16 @@ fun GameScreen(
                         selectedCells = state.selectedCells,
                         cellColors = state.cellColors,
                         pulsingCells = state.pulsingCells,
+                        checkedWrongCells = state.checkedWrongCells,
                         highlightedDigit = highlightedDigit,
                         conflicts = state.conflicts,
                         coachHint = state.coachHint,
                         showPeerHighlight = prefs.peerHighlight,
                         showSameDigitHighlight = prefs.sameDigitHighlight,
                         candidateDigitFilter = prefs.candidateDigitFilter,
+                        showCrossHatching = prefs.crossHatching,
+                        showColorblindMarkers = prefs.colorblindMarkers,
+                        highContrastGrid = prefs.highContrastGrid,
                         showLiveConflicts = prefs.liveConflictHighlight,
                         showKillerRemaining = prefs.killerCageRemainingHelper,
                         fontScale = prefs.boardFontScale,
@@ -215,6 +224,8 @@ fun GameScreen(
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.weight(1f))
 
             val coach = state.coachHint
             if (coach != null) {
@@ -243,6 +254,7 @@ fun GameScreen(
             GamePrimaryToolbar(
                 state = state,
                 zenModeEnabled = prefs.zenModeEnabled,
+                showEraseInToolbar = prefs.keypadLayout != KeypadLayout.COMPACT_2_ROW,
                 showToolsStrip = showToolsStrip,
                 onUndo = viewModel::undo,
                 onRedo = viewModel::redo,
@@ -256,9 +268,14 @@ fun GameScreen(
                 visible = showToolsStrip,
                 variant = puzzle.variant,
                 hasCheckpoint = state.hasCheckpoint,
+                showColorblindMarkers = prefs.colorblindMarkers,
                 onApplyColor = viewModel::applyCellColor,
                 onFillSingles = viewModel::fillNakedSingles,
                 onAutoNotes = viewModel::autoFillCandidates,
+                onCheckBoard = viewModel::checkBoard,
+                onBacktrackSafe = viewModel::backtrackToLastSafeState,
+                onClearAllNotes = viewModel::clearAllNotes,
+                onClearAllColors = viewModel::clearAllColors,
                 onSaveCheckpoint = viewModel::saveCheckpoint,
                 onRestoreCheckpoint = viewModel::restoreCheckpoint,
                 onOpenKillerCombos = { showKillerCombosSheet = true }
@@ -269,7 +286,8 @@ fun GameScreen(
                 state = state,
                 prefs = prefs,
                 onDigitTap = viewModel::onDigitKeyTap,
-                onDigitLongPress = viewModel::toggleDigitLock
+                onDigitLongPress = viewModel::toggleDigitLock,
+                onEraseTap = viewModel::eraseSelected
             )
         }
     }
@@ -285,15 +303,29 @@ fun GameScreen(
     }
 
     if (state.isCompleted && puzzle != null) {
-        VictoryDialog(
-            puzzle = puzzle,
-            elapsedSeconds = state.elapsedSeconds,
-            mistakes = state.mistakes,
-            hintsUsed = state.hintsUsed,
-            onShare = { viewModel.buildShareResultText()?.let { shareText(context, it) } },
-            onNewPuzzle = { viewModel.startNewGame(puzzle.variant, puzzle.difficulty) },
-            onHome = onBack
-        )
+        val replayFrames = remember(state.isCompleted) { viewModel.buildReplayFrames() }
+        if (showReplayDialog) {
+            SolveReplayDialog(
+                puzzle = puzzle,
+                frames = replayFrames,
+                onDismiss = { showReplayDialog = false }
+            )
+        } else {
+            VictoryDialog(
+                puzzle = puzzle,
+                elapsedSeconds = state.elapsedSeconds,
+                mistakes = state.mistakes,
+                hintsUsed = state.hintsUsed,
+                challengeTarget = state.challengeTarget,
+                canChallenge = puzzle.variant != SudokuVariant.KILLER_9X9,
+                hasReplay = replayFrames.size > 1,
+                onShare = { viewModel.buildShareResultText()?.let { shareText(context, it) } },
+                onChallengeFriend = { viewModel.buildChallengeShareText()?.let { shareText(context, it) } },
+                onWatchReplay = { showReplayDialog = true },
+                onNewPuzzle = { showReplayDialog = false; viewModel.startNewGame(puzzle.variant, puzzle.difficulty) },
+                onHome = { showReplayDialog = false; onBack() }
+            )
+        }
     }
 
     if (state.isGameOver) {

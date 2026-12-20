@@ -58,6 +58,19 @@ fun StatsScreen(
     val bestTime = remember(wonRecords) { wonRecords.minOfOrNull { it.elapsedSeconds } }
     val avgTime = remember(wonRecords) { wonRecords.takeIf { it.isNotEmpty() }?.map { it.elapsedSeconds }?.average()?.toLong() }
     val winRate = if (variantRecords.isEmpty()) 0 else (wonRecords.size * 100) / variantRecords.size
+    val (currentStreak, bestStreak) = remember(variantRecords) {
+        var cur = 0
+        var best = 0
+        for (rec in variantRecords.sortedBy { it.completedAt }) {
+            if (rec.isWon) {
+                cur++
+                if (cur > best) best = cur
+            } else {
+                cur = 0
+            }
+        }
+        cur to best
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -116,6 +129,13 @@ fun StatsScreen(
         }
 
         item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatMetricCard("Win Streak", "$currentStreak", Modifier.weight(1f))
+                StatMetricCard("Best Streak", "$bestStreak", Modifier.weight(1f))
+            }
+        }
+
+        item {
             Text("By Difficulty (${selectedVariant.shortName})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
 
@@ -129,9 +149,14 @@ fun StatsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text(diff.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        val diffFlawless = diffWon.count { it.mistakes == 0 }
                         Text(
-                            text = "${diffWon.size} solved • ${diffWon.count { it.mistakes == 0 }} flawless",
+                            text = if (diffFlawless > 0) "${diff.displayName} ★" else diff.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${diffWon.size} solved • $diffFlawless flawless",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

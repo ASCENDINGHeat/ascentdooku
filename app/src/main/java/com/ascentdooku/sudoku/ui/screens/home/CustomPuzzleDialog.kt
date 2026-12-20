@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ascentdooku.sudoku.domain.engine.ChallengeTarget
 import com.ascentdooku.sudoku.domain.engine.CustomPuzzleValidation
 import com.ascentdooku.sudoku.domain.engine.QoLHelpers
 import com.ascentdooku.sudoku.domain.model.SudokuPuzzle
@@ -53,7 +54,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun CustomPuzzleDialog(
     onDismiss: () -> Unit,
-    onPlayCustomPuzzle: (SudokuPuzzle) -> Unit
+    onPlayCustomPuzzle: (SudokuPuzzle, ChallengeTarget?, String?) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val supportedVariants = remember {
@@ -67,6 +68,9 @@ fun CustomPuzzleDialog(
     var selectedCell by remember(variant) { mutableStateOf<Int?>(0) }
     var isValidating by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var gradePreview by remember { mutableStateOf<String?>(null) }
+
+    val detectedChallenge = remember(rawString) { QoLHelpers.parseChallengeText(rawString) }
 
     fun setCellDigit(digit: Int) {
         val cell = selectedCell ?: return
@@ -74,24 +78,50 @@ fun CustomPuzzleDialog(
         next[cell] = if (digit == 0 || next[cell] == digit) 0 else digit
         editorBoard = next
         errorMessage = null
+        gradePreview = null
     }
 
-    fun validateAndStart() {
-        errorMessage = null
-        val givens = if (selectedTab == 0) {
-            QoLHelpers.parseBoardString(rawString, variant) ?: run {
-                errorMessage = "Enter exactly ${variant.cellCount} characters using 1–${variant.gridSize} and 0 or '.' for blanks."
-                return
+    fun resolveInput(): Pair<SudokuVariant, IntArray>? {
+        if (selectedTab == 0) {
+            if (detectedChallenge != null) return detectedChallenge.variant to detectedChallenge.givens
+            val parsed = QoLHelpers.parseBoardString(rawString, variant)
+            if (parsed == null) {
+                errorMessage = "Enter a Challenge code or exactly ${variant.cellCount} chars (1–${variant.gridSize}, 0/'.' for blanks)."
+                return null
             }
-        } else editorBoard.copyOf()
+            return variant to parsed
+        }
+        return variant to editorBoard.copyOf()
+    }
+
+    fun validateAndRun(startImmediately: Boolean) {
+        errorMessage = null
+        val (targetVariant, givens) = resolveInput() ?: return
 
         isValidating = true
         scope.launch {
-            val result = withContext(Dispatchers.Default) { QoLHelpers.validateCustomPuzzle(givens, variant) }
+            val outcome = withContext(Dispatchers.Default) {
+                val res = QoLHelpers.validateCustomPuzzle(givens, targetVariant)
+                if (res is CustomPuzzleValidation.Valid) {
+                    val grade = QoLHelpers.gradeCustomPuzzle(res.puzzle.givens, res.puzzle.solution, targetVariant)
+                    val techNames = grade.techniques.take(2).joinToString(", ") { it.displayName }
+                    val summary = buildString {
+                        append("Verified Unique • Est. ${grade.estimatedDifficulty.displayName}")
+                        if (techNames.isNotEmpty()) append(" ($techNames)")
+                    }
+                    Triple(res.puzzle.copy(difficulty = grade.estimatedDifficulty), summary, null)
+                } else {
+                    Triple(null, null, (res as CustomPuzzleValidation.Invalid).reason)
+                }
+            }
             isValidating = false
-            when (result) {
-                is CustomPuzzleValidation.Valid -> onPlayCustomPuzzle(result.puzzle)
-                is CustomPuzzleValidation.Invalid -> errorMessage = result.reason
+            val (puzzle, summary, err) = outcome
+            if (err != null || puzzle == null) {
+                errorMessage = err ?: "Invalid puzzle."
+            } else if (startImmediately) {
+                onPlayCustomPuzzle(puzzle, detectedChallenge?.target, summary)
+            } else {
+                gradePreview = summary
             }
         }
     }
@@ -127,8 +157,13 @@ fun CustomPuzzleDialog(
                 if (selectedTab == 0) {
                     OutlinedTextField(
                         value = rawString,
-                        onValueChange = { rawString = it; errorMessage = null },
-                        label = { Text("${variant.cellCount}-char puzzle (0 or . for empty)") },
+                        onValueChange = { next ->
+                            rawString = next
+                            errorMessage = null
+                            gradePreview = null
+                            QoLHelpers.parseChallengeText(next)?.let { variant = it.variant }
+                        },
+                        label = { Text("${variant.cellCount}-char puzzle or ASCENT challenge") },
                         placeholder = {
                             Text(
                                 text = if (variant == SudokuVariant.MINI_6X6) "003010560320..." else "530070000600195000098...",
@@ -140,11 +175,21 @@ fun CustomPuzzleDialog(
                         maxLines = 5,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text(
-                        text = "Length: ${rawString.count { !it.isWhitespace() }} / ${variant.cellCount} characters",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (detectedChallenge != null) {
+                        val t = detectedChallenge.target
+                        Text(
+                            text = "Challenge detected • ${detectedChallenge.variant.shortName} • Target ${formatTime(t.targetSeconds)} (${t.targetMistakes} mistakes)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    } else {
+                        Text(
+                            text = "Length: ${rawString.count { !it.isWhitespace() }} / ${variant.cellCount} characters",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 } else {
                     val n = variant.gridSize
                     Row(
@@ -221,12 +266,25 @@ fun CustomPuzzleDialog(
                     }
                 }
 
+                gradePreview?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                }
+
                 errorMessage?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)
                 }
             }
         },
-        confirmButton = { Button(enabled = !isValidating, onClick = ::validateAndStart) { Text("Verify & Play") } },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(enabled = !isValidating, onClick = { validateAndRun(startImmediately = false) }) {
+                    Text("Grade")
+                }
+                Button(enabled = !isValidating, onClick = { validateAndRun(startImmediately = true) }) {
+                    Text("Verify & Play")
+                }
+            }
+        },
         dismissButton = { OutlinedButton(enabled = !isValidating, onClick = onDismiss) { Text("Cancel") } }
     )
 }

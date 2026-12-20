@@ -30,6 +30,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
@@ -43,6 +45,16 @@ import com.ascentdooku.sudoku.domain.model.KillerCage
 import com.ascentdooku.sudoku.domain.model.SudokuVariant
 import com.ascentdooku.sudoku.ui.theme.LocalBoardColors
 
+/** Tunable small-screen ergonomics parameters for the board and notes grid. */
+object BoardErgonomicsConfig {
+    val boardHorizontalMargin = 6.dp
+    val noteCellPadding = 0.5.dp
+    const val digitRatio9x9 = 0.58f
+    const val digitRatio6x6 = 0.54f
+    const val noteRatio9x9 = 0.275f
+    const val noteRatio6x6 = 0.23f
+}
+
 /** 5 editorial highlight swatch colors (1-indexed: 1..5). */
 val CellHighlightPalette: List<Color> = listOf(
     Color(0xFFFDE68A), // 1: Warm Amber
@@ -51,6 +63,9 @@ val CellHighlightPalette: List<Color> = listOf(
     Color(0xFFFECDD3), // 4: Soft Rose
     Color(0xFFDDD6FE)  // 5: Lavender
 )
+
+/** Distinct geometric markers paired 1:1 with [CellHighlightPalette] for colorblind accessibility. */
+val CellHighlightSymbols: List<String> = listOf("●", "▲", "■", "◆", "★")
 
 private fun offsetToCell(offset: Offset, size: IntSize, n: Int): Int {
     val c = (offset.x / (size.width.toFloat() / n)).toInt().coerceIn(0, n - 1)
@@ -81,12 +96,16 @@ fun SudokuBoard(
     selectedCells: Set<Int> = emptySet(),
     cellColors: Map<Int, Int> = emptyMap(),
     pulsingCells: Set<Int> = emptySet(),
+    checkedWrongCells: Set<Int> = emptySet(),
     highlightedDigit: Int?,
     conflicts: Set<Int>,
     coachHint: CoachHint?,
     showPeerHighlight: Boolean,
     showSameDigitHighlight: Boolean,
     candidateDigitFilter: Boolean = true,
+    showCrossHatching: Boolean = false,
+    showColorblindMarkers: Boolean = false,
+    highContrastGrid: Boolean = false,
     showLiveConflicts: Boolean,
     showKillerRemaining: Boolean,
     fontScale: BoardFontScale = BoardFontScale.STANDARD,
@@ -100,6 +119,15 @@ fun SudokuBoard(
 
     val peers = remember(selectedCell, variant, cages, showPeerHighlight) {
         if (selectedCell != null && showPeerHighlight) BoardGeometry.peersOf(selectedCell, variant, cages) else emptySet()
+    }
+
+    val crossHatchedCells = remember(highlightedDigit, board.contentHashCode(), variant, cages, showCrossHatching) {
+        if (!showCrossHatching || highlightedDigit == null) emptySet()
+        else buildSet {
+            for (i in board.indices) {
+                if (board[i] == highlightedDigit) addAll(BoardGeometry.peersOf(i, variant, cages))
+            }
+        }
     }
 
     val cageByCell = remember(cages, n) {
@@ -137,8 +165,10 @@ fun SudokuBoard(
                 }
             }
     ) {
-        val digitFontSize = ((if (n == 6) 24f else 20f) * fontScale.multiplier).sp
-        val noteFontSize = ((if (n == 6) 10f else 8f) * fontScale.multiplier).sp
+        val cellSizeDp = maxWidth / n
+        val digitFontSize = (cellSizeDp.value * (if (n == 6) BoardErgonomicsConfig.digitRatio6x6 else BoardErgonomicsConfig.digitRatio9x9) * fontScale.multiplier).sp
+        val noteFontSize = (cellSizeDp.value * (if (n == 6) BoardErgonomicsConfig.noteRatio6x6 else BoardErgonomicsConfig.noteRatio9x9) * fontScale.multiplier).sp
+        val tightTextStyle = remember { TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)) }
 
         // 1. Cell Grid Layer
         Column(modifier = Modifier.fillMaxSize()) {
@@ -149,12 +179,14 @@ fun SudokuBoard(
                         val value = board.getOrElse(idx) { 0 }
                         val isGiven = givens.getOrElse(idx) { 0 } != 0
                         val isSelected = selectedCell == idx || idx in selectedCells
-                        val isConflict = showLiveConflicts && idx in conflicts
+                        val isCheckedWrong = idx in checkedWrongCells
+                        val isConflict = (showLiveConflicts && idx in conflicts) || isCheckedWrong
                         val isSameDigit = showSameDigitHighlight && highlightedDigit != null && value == highlightedDigit && value != 0
                         val isPeer = showPeerHighlight && selectedCells.size <= 1 && idx in peers
+                        val isCrossHatched = showCrossHatching && value == 0 && idx in crossHatchedCells
                         val isPulsing = idx in pulsingCells
-                        val userColor = cellColors[idx]?.takeIf { it in 1..CellHighlightPalette.size }
-                            ?.let { CellHighlightPalette[it - 1].copy(alpha = 0.42f) }
+                        val colorIdx = cellColors[idx]?.takeIf { it in 1..CellHighlightPalette.size }
+                        val userColor = colorIdx?.let { CellHighlightPalette[it - 1].copy(alpha = 0.42f) }
                         val cellNotes = notes[idx]
                         val hasFilteredCandidate = candidateDigitFilter && value == 0 &&
                             highlightedDigit != null && cellNotes != null && highlightedDigit in cellNotes
@@ -168,6 +200,7 @@ fun SudokuBoard(
                             userColor != null -> userColor
                             isSameDigit -> colors.sameDigitCell
                             hasFilteredCandidate -> colors.sameDigitCell.copy(alpha = 0.55f)
+                            isCrossHatched -> colors.peerCell.copy(alpha = 0.72f)
                             isPeer -> colors.peerCell
                             BoardGeometry.isOnAnyDiagonal(idx, variant) -> colors.diagonalTint
                             else -> colors.boardSurface
@@ -190,7 +223,19 @@ fun SudokuBoard(
                                     lineHeight = 9.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = colors.cageLabel,
+                                    style = tightTextStyle,
                                     modifier = Modifier.align(Alignment.TopStart).padding(start = 3.dp, top = 2.dp)
+                                )
+                            }
+
+                            if (showColorblindMarkers && colorIdx != null) {
+                                Text(
+                                    text = CellHighlightSymbols[colorIdx - 1],
+                                    fontSize = 7.sp,
+                                    lineHeight = 8.sp,
+                                    color = colors.givenText.copy(alpha = 0.75f),
+                                    style = tightTextStyle,
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 2.dp, top = 1.dp)
                                 )
                             }
 
@@ -204,6 +249,7 @@ fun SudokuBoard(
                                         isGiven -> colors.givenText
                                         else -> colors.userText
                                     },
+                                    style = tightTextStyle,
                                     textAlign = TextAlign.Center
                                 )
                             } else if (!cellNotes.isNullOrEmpty()) {
@@ -211,7 +257,8 @@ fun SudokuBoard(
                                     gridSize = n,
                                     notes = cellNotes,
                                     highlightedDigit = if (candidateDigitFilter) highlightedDigit else null,
-                                    noteFontSize = noteFontSize
+                                    noteFontSize = noteFontSize,
+                                    textStyle = tightTextStyle
                                 )
                             }
                         }
@@ -224,8 +271,10 @@ fun SudokuBoard(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val cellW = size.width / n
             val cellH = size.height / n
-            val thinStroke = 1.dp.toPx()
-            val thickStroke = 2.4.dp.toPx()
+            val thinStroke = (if (highContrastGrid) 1.4.dp else 1.dp).toPx()
+            val thickStroke = (if (highContrastGrid) 3.0.dp else 2.4.dp).toPx()
+            val thinLineColor = if (highContrastGrid) colors.gridLineThick.copy(alpha = 0.55f) else colors.gridLineThin
+            val thickLineColor = if (highContrastGrid) colors.givenText else colors.gridLineThick
 
             if (variant == SudokuVariant.KILLER_9X9 && cages.isNotEmpty()) {
                 val inset = 3.5.dp.toPx()
@@ -263,20 +312,20 @@ fun SudokuBoard(
                 val isThickCol = i % variant.boxCols == 0
                 val isThickRow = i % variant.boxRows == 0
                 drawLine(
-                    color = if (isThickCol) colors.gridLineThick else colors.gridLineThin,
+                    color = if (isThickCol) thickLineColor else thinLineColor,
                     start = Offset(i * cellW, 0f),
                     end = Offset(i * cellW, size.height),
                     strokeWidth = if (isThickCol) thickStroke else thinStroke
                 )
                 drawLine(
-                    color = if (isThickRow) colors.gridLineThick else colors.gridLineThin,
+                    color = if (isThickRow) thickLineColor else thinLineColor,
                     start = Offset(0f, i * cellH),
                     end = Offset(size.width, i * cellH),
                     strokeWidth = if (isThickRow) thickStroke else thinStroke
                 )
             }
 
-            drawRect(color = colors.gridLineThick, style = Stroke(width = thickStroke * 1.2f))
+            drawRect(color = thickLineColor, style = Stroke(width = thickStroke * 1.2f))
 
             if (selectedCells.size > 1) {
                 drawCellRings(selectedCells, n, cellW, cellH, colors.userText.copy(alpha = 0.7f), 2.dp.toPx())
@@ -293,11 +342,12 @@ private fun NotesSubGrid(
     gridSize: Int,
     notes: Set<Int>,
     highlightedDigit: Int?,
-    noteFontSize: TextUnit
+    noteFontSize: TextUnit,
+    textStyle: TextStyle
 ) {
     val colors = LocalBoardColors.current
     val rows = if (gridSize == 6) 2 else 3
-    Column(modifier = Modifier.fillMaxSize().padding(2.dp)) {
+    Column(modifier = Modifier.fillMaxSize().padding(BoardErgonomicsConfig.noteCellPadding)) {
         for (r in 0 until rows) {
             Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 for (c in 0 until 3) {
@@ -319,8 +369,9 @@ private fun NotesSubGrid(
                                 text = d.toString(),
                                 fontSize = noteFontSize,
                                 lineHeight = noteFontSize,
-                                fontWeight = if (isHighlighted) FontWeight.ExtraBold else FontWeight.Normal,
+                                fontWeight = if (isHighlighted) FontWeight.ExtraBold else FontWeight.Medium,
                                 color = if (isHighlighted) colors.userText else colors.noteText,
+                                style = textStyle,
                                 textAlign = TextAlign.Center
                             )
                         }

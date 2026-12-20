@@ -24,7 +24,7 @@ enum class DarkModePreference(val displayName: String) {
 }
 
 enum class KeypadLayout(val displayName: String) {
-    SINGLE_ROW("Single Row"), NUMPAD_3X3("3×3 Numpad")
+    COMPACT_2_ROW("2-Row"), SINGLE_ROW("Single Row"), NUMPAD_3X3("3×3 Numpad")
 }
 
 enum class BoardFontScale(val displayName: String, val multiplier: Float) {
@@ -46,7 +46,10 @@ enum class BoolPref(val keyName: String, val defaultValue: Boolean) {
     ZEN_MODE("zen_mode", false),
     KEEP_SCREEN_AWAKE("keep_screen_awake", true),
     DIGIT_FIRST("digit_first", true),
-    KILLER_REMAINING("killer_remaining", true);
+    KILLER_REMAINING("killer_remaining", true),
+    CROSS_HATCHING("cross_hatching", false),
+    COLORBLIND_MARKERS("colorblind_markers", false),
+    HIGH_CONTRAST_GRID("high_contrast_grid", false);
 
     val prefKey: Preferences.Key<Boolean> = booleanPreferencesKey(keyName)
 }
@@ -69,7 +72,10 @@ data class UserPreferences(
     val keepScreenAwake: Boolean = true,
     val digitFirstDefault: Boolean = true,
     val killerCageRemainingHelper: Boolean = true,
-    val keypadLayout: KeypadLayout = KeypadLayout.SINGLE_ROW,
+    val crossHatching: Boolean = false,
+    val colorblindMarkers: Boolean = false,
+    val highContrastGrid: Boolean = false,
+    val keypadLayout: KeypadLayout = KeypadLayout.COMPACT_2_ROW,
     val boardFontScale: BoardFontScale = BoardFontScale.STANDARD
 )
 
@@ -108,7 +114,10 @@ class UserPreferencesRepository(private val context: Context) {
             keepScreenAwake = p[BoolPref.KEEP_SCREEN_AWAKE],
             digitFirstDefault = p[BoolPref.DIGIT_FIRST],
             killerCageRemainingHelper = p[BoolPref.KILLER_REMAINING],
-            keypadLayout = p.enumPref(StringKeys.KEYPAD_LAYOUT, KeypadLayout.SINGLE_ROW),
+            crossHatching = p[BoolPref.CROSS_HATCHING],
+            colorblindMarkers = p[BoolPref.COLORBLIND_MARKERS],
+            highContrastGrid = p[BoolPref.HIGH_CONTRAST_GRID],
+            keypadLayout = p.enumPref(StringKeys.KEYPAD_LAYOUT, KeypadLayout.COMPACT_2_ROW),
             boardFontScale = p.enumPref(StringKeys.BOARD_FONT_SCALE, BoardFontScale.STANDARD)
         )
     }

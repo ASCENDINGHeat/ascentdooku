@@ -64,4 +64,43 @@ internal class GameHistory(private val maxSize: Int = 150) {
         redoStack.clear()
         checkpoint = null
     }
+
+    /** Finds the most recent board snapshot with zero wrong placements compared to [solution]. */
+    fun findLastSafeState(solution: IntArray): SafeSnapshot? {
+        fun isSafe(board: IntArray): Boolean =
+            board.size == solution.size && board.indices.all { i -> board[i] == 0 || board[i] == solution[i] }
+
+        for (i in undoStack.indices.reversed()) {
+            val e = undoStack[i]
+            if (isSafe(e.newBoard)) {
+                return SafeSnapshot(e.newBoard.copyOf(), e.newNotes.mapValues { it.value.toSet() }, e.newCellColors.toMap(), e.focusCell)
+            }
+            if (isSafe(e.prevBoard)) {
+                return SafeSnapshot(e.prevBoard.copyOf(), e.prevNotes.mapValues { it.value.toSet() }, e.prevCellColors.toMap(), e.focusCell)
+            }
+        }
+        return null
+    }
+
+    /** Builds a deduplicated sequence of board frames from [initialGivens] to [finalBoard] for Post-Game Replay. */
+    fun buildReplayFrames(initialGivens: IntArray, finalBoard: IntArray): List<IntArray> {
+        val frames = ArrayList<IntArray>(undoStack.size + 2)
+        frames.add(initialGivens.copyOf())
+        for (entry in undoStack) {
+            if (!frames.last().contentEquals(entry.newBoard)) {
+                frames.add(entry.newBoard.copyOf())
+            }
+        }
+        if (finalBoard.isNotEmpty() && !frames.last().contentEquals(finalBoard)) {
+            frames.add(finalBoard.copyOf())
+        }
+        return frames
+    }
 }
+
+internal data class SafeSnapshot(
+    val board: IntArray,
+    val notes: Map<Int, Set<Int>>,
+    val cellColors: Map<Int, Int>,
+    val focusCell: Int?
+)

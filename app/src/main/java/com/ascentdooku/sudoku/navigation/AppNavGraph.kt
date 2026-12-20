@@ -106,7 +106,7 @@ fun AppNavGraph(
                     savedGames = savedGames,
                     completedDailyDates = completedDailyDates,
                     onStartNewGame = { v, d -> launchGame { gameViewModel.startNewGame(v, d) } },
-                    onStartCustomPuzzle = { p -> launchGame { gameViewModel.startCustomGame(p) } },
+                    onStartCustomPuzzle = { p, target, grade -> launchGame { gameViewModel.startCustomGame(p, target, grade) } },
                     onResumeGame = { slot -> launchGame { gameViewModel.resumeGame(slot) } },
                     onStartDaily = { date -> launchGame { gameViewModel.startDailyGame(date) } },
                     onOpenGuidebook = {

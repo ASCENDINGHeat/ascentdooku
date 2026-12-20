@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ascentdooku.sudoku.data.local.SavedGameEntity
+import com.ascentdooku.sudoku.domain.engine.ChallengeTarget
 import com.ascentdooku.sudoku.domain.model.Difficulty
 import com.ascentdooku.sudoku.domain.model.SudokuPuzzle
 import com.ascentdooku.sudoku.domain.model.SudokuVariant
@@ -60,7 +61,7 @@ fun HomeScreen(
     savedGames: List<SavedGameEntity>,
     completedDailyDates: Set<String>,
     onStartNewGame: (SudokuVariant, Difficulty) -> Unit,
-    onStartCustomPuzzle: (SudokuPuzzle) -> Unit,
+    onStartCustomPuzzle: (SudokuPuzzle, ChallengeTarget?, String?) -> Unit,
     onResumeGame: (String) -> Unit,
     onStartDaily: (String) -> Unit,
     onOpenGuidebook: () -> Unit,
@@ -154,8 +155,8 @@ fun HomeScreen(
             HomePromoCard(
                 icon = Icons.Rounded.FileUpload,
                 iconTint = MaterialTheme.colorScheme.primary,
-                title = "Import or Create Custom Puzzle",
-                subtitle = "Paste an 81-char Sudoku string or tap cells to enter your own puzzle.",
+                title = "Import, Challenge or Create Puzzle",
+                subtitle = "Paste a Challenge code, an 81-char Sudoku string, or tap cells to grade & play.",
                 onClick = { showCustomDialog = true }
             )
         }
@@ -174,9 +175,9 @@ fun HomeScreen(
     if (showCustomDialog) {
         CustomPuzzleDialog(
             onDismiss = { showCustomDialog = false },
-            onPlayCustomPuzzle = { puzzle ->
+            onPlayCustomPuzzle = { puzzle, target, gradeSummary ->
                 showCustomDialog = false
-                onStartCustomPuzzle(puzzle)
+                onStartCustomPuzzle(puzzle, target, gradeSummary)
             }
         )
     }

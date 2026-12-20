@@ -9,6 +9,7 @@ import com.ascentdooku.sudoku.data.preferences.UserPreferencesRepository
 import com.ascentdooku.sudoku.data.repository.BoardCheckpoint
 import com.ascentdooku.sudoku.data.repository.SudokuRepository
 import com.ascentdooku.sudoku.domain.engine.BoardGeometry
+import com.ascentdooku.sudoku.domain.engine.ChallengeTarget
 import com.ascentdooku.sudoku.domain.engine.LogicalCoachEngine
 import com.ascentdooku.sudoku.domain.engine.QoLHelpers
 import com.ascentdooku.sudoku.domain.engine.SudokuGenerator
@@ -40,6 +41,7 @@ data class GameUiState(
     val selectedCell: Int? = null,
     val selectedCells: Set<Int> = emptySet(),
     val pulsingCells: Set<Int> = emptySet(),
+    val checkedWrongCells: Set<Int> = emptySet(),
     val lockedDigit: Int? = null,
     val isEraseMode: Boolean = false,
     val isNotesMode: Boolean = false,
@@ -55,7 +57,8 @@ data class GameUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val coachHint: CoachHint? = null,
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    val challengeTarget: ChallengeTarget? = null
 )
 
 class GameViewModel(
@@ -76,6 +79,7 @@ class GameViewModel(
     private var completedHouseKeys: Set<String> = emptySet()
     private var timerJob: Job? = null
     private var pulseJob: Job? = null
+    private var checkJob: Job? = null
 
     init {
         viewModelScope.launch { prefsRepo.preferences.collect { _prefs.value = it } }
@@ -98,12 +102,25 @@ class GameViewModel(
         }
     }
 
-    fun startCustomGame(puzzle: SudokuPuzzle) {
+    fun startCustomGame(
+        puzzle: SudokuPuzzle,
+        challengeTarget: ChallengeTarget? = null,
+        gradeSummary: String? = null
+    ) {
         resetInternalState()
+        val banner = when {
+            challengeTarget != null -> {
+                val t = "%02d:%02d".format(challengeTarget.targetSeconds / 60, challengeTarget.targetSeconds % 60)
+                "Challenge target: $t (${challengeTarget.targetMistakes} mistakes)"
+            }
+            gradeSummary != null -> gradeSummary
+            else -> "Custom puzzle loaded (unique solution verified)"
+        }
         viewModelScope.launch {
             activatePuzzle(
                 puzzle = puzzle,
-                statusBanner = "Custom puzzle loaded (unique solution verified)",
+                statusBanner = banner,
+                challengeTarget = challengeTarget,
                 persist = true
             )
         }
@@ -157,6 +174,7 @@ class GameViewModel(
     private fun resetInternalState() {
         timerJob?.cancel()
         pulseJob?.cancel()
+        checkJob?.cancel()
         history.clear()
         completedHouseKeys = emptySet()
     }
@@ -171,6 +189,7 @@ class GameViewModel(
         mistakes: Int = 0,
         hintsUsed: Int = 0,
         statusBanner: String? = null,
+        challengeTarget: ChallengeTarget? = null,
         persist: Boolean = false
     ) {
         history.checkpoint = checkpoint
@@ -187,7 +206,8 @@ class GameViewModel(
             elapsedSeconds = elapsed,
             mistakes = mistakes,
             hintsUsed = hintsUsed,
-            statusBanner = statusBanner
+            statusBanner = statusBanner,
+            challengeTarget = challengeTarget
         )
         if (persist) persistCurrentState()
         startTimer()
@@ -257,6 +277,7 @@ class GameViewModel(
                 notes = newNotes,
                 cellColors = newColors,
                 conflicts = conflicts,
+                checkedWrongCells = emptySet(),
                 mistakes = nextMistakes,
                 isCompleted = solved,
                 isGameOver = gameOver,
@@ -525,6 +546,7 @@ class GameViewModel(
                 notes = notes,
                 cellColors = cellColors,
                 conflicts = conflicts,
+                checkedWrongCells = emptySet(),
                 selectedCell = focusCell ?: it.selectedCell,
                 selectedCells = focusCell?.let { c -> setOf(c) } ?: emptySet(),
                 canUndo = history.canUndo,
@@ -545,6 +567,70 @@ class GameViewModel(
             clearCoachHint = false,
             statusBanner = "Pencil marks filled for all empty cells"
         )
+    }
+
+    /** Sanity flash: temporarily highlights user-placed digits that disagree with the solution. */
+    fun checkBoard() {
+        val state = _uiState.value
+        val puzzle = state.puzzle ?: return
+        if (!state.isInteractive()) return
+        val wrong = state.board.indices.filter { i ->
+            puzzle.givens[i] == 0 && state.board[i] != 0 && state.board[i] != puzzle.solution[i]
+        }.toSet()
+        checkJob?.cancel()
+        if (wrong.isEmpty()) {
+            _uiState.update { it.copy(checkedWrongCells = emptySet(), statusBanner = "Board looks good — no wrong digits!") }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                checkedWrongCells = wrong,
+                statusBanner = "Found ${wrong.size} incorrect digit${if (wrong.size == 1) "" else "s"}"
+            )
+        }
+        checkJob = viewModelScope.launch {
+            delay(2500L)
+            _uiState.update { it.copy(checkedWrongCells = emptySet()) }
+        }
+    }
+
+    /** Restores the most recent history snapshot with zero wrong placements as a single undoable step. */
+    fun backtrackToLastSafeState() {
+        val state = _uiState.value
+        val puzzle = state.puzzle ?: return
+        if (!state.isInteractive()) return
+        val hasMistakeNow = state.board.indices.any { i ->
+            state.board[i] != 0 && state.board[i] != puzzle.solution[i]
+        }
+        if (!hasMistakeNow) {
+            _uiState.update { it.copy(statusBanner = "Current board already has no wrong digits") }
+            return
+        }
+        val safe = history.findLastSafeState(puzzle.solution)
+        val targetBoard = safe?.board ?: puzzle.givens.copyOf()
+        val targetNotes = safe?.notes ?: emptyMap()
+        val targetColors = safe?.cellColors ?: emptyMap()
+        completedHouseKeys = QoLHelpers.findCompletedHouses(targetBoard, puzzle.variant, puzzle.cages).keys
+        commitMutation(
+            newBoard = targetBoard,
+            newNotes = targetNotes,
+            newColors = targetColors,
+            focusCell = safe?.focusCell,
+            recomputeBoard = true,
+            statusBanner = if (safe != null) "Backtracked to last safe state" else "Reset to starting givens (no earlier safe state)"
+        )
+    }
+
+    fun clearAllNotes() {
+        val state = _uiState.value
+        if (!state.isInteractive() || state.notes.isEmpty()) return
+        commitMutation(newNotes = emptyMap(), clearCoachHint = false, statusBanner = "Cleared all pencil marks")
+    }
+
+    fun clearAllColors() {
+        val state = _uiState.value
+        if (!state.isInteractive() || state.cellColors.isEmpty()) return
+        commitMutation(newColors = emptyMap(), clearCoachHint = false, statusBanner = "Cleared all cell colors")
     }
 
     fun requestCoachHint() {
@@ -623,6 +709,19 @@ class GameViewModel(
         return QoLHelpers.buildShareResultText(puzzle, state.elapsedSeconds, state.mistakes, state.hintsUsed)
     }
 
+    fun buildChallengeShareText(): String? {
+        val state = _uiState.value
+        val puzzle = state.puzzle ?: return null
+        if (puzzle.variant == SudokuVariant.KILLER_9X9) return null
+        return QoLHelpers.buildChallengeText(puzzle, state.elapsedSeconds, state.mistakes)
+    }
+
+    fun buildReplayFrames(): List<IntArray> {
+        val state = _uiState.value
+        val puzzle = state.puzzle ?: return emptyList()
+        return history.buildReplayFrames(puzzle.givens, state.board)
+    }
+
     fun showTransientBanner(message: String) = _uiState.update { it.copy(statusBanner = message) }
 
     fun persistCurrentState() {
@@ -646,6 +745,7 @@ class GameViewModel(
     override fun onCleared() {
         timerJob?.cancel()
         pulseJob?.cancel()
+        checkJob?.cancel()
         super.onCleared()
     }
 

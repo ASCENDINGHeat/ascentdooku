@@ -23,17 +23,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FormatColorReset
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
@@ -55,11 +59,13 @@ import com.ascentdooku.sudoku.data.preferences.KeypadLayout
 import com.ascentdooku.sudoku.data.preferences.UserPreferences
 import com.ascentdooku.sudoku.domain.model.SudokuVariant
 import com.ascentdooku.sudoku.ui.components.CellHighlightPalette
+import com.ascentdooku.sudoku.ui.components.CellHighlightSymbols
 
 @Composable
 internal fun GamePrimaryToolbar(
     state: GameUiState,
     zenModeEnabled: Boolean,
+    showEraseInToolbar: Boolean,
     showToolsStrip: Boolean,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -74,15 +80,17 @@ internal fun GamePrimaryToolbar(
     ) {
         ToolbarButton(Icons.AutoMirrored.Rounded.Undo, "Undo", enabled = state.canUndo, onClick = onUndo)
         ToolbarButton(Icons.AutoMirrored.Rounded.Redo, "Redo", enabled = state.canRedo, onClick = onRedo)
-        ToolbarButton(
-            Icons.AutoMirrored.Rounded.Backspace,
-            if (state.isEraseMode) "Erase ON" else "Erase",
-            active = state.isEraseMode,
-            onClick = onErase
-        )
+        if (showEraseInToolbar) {
+            ToolbarButton(
+                Icons.AutoMirrored.Rounded.Backspace,
+                "Erase",
+                active = state.isEraseMode,
+                onClick = onErase
+            )
+        }
         ToolbarButton(
             Icons.Rounded.Edit,
-            if (state.isNotesMode) "Notes ON" else "Notes",
+            "Notes",
             active = state.isNotesMode,
             onClick = onToggleNotes
         )
@@ -98,9 +106,14 @@ internal fun GameToolsStrip(
     visible: Boolean,
     variant: SudokuVariant,
     hasCheckpoint: Boolean,
+    showColorblindMarkers: Boolean,
     onApplyColor: (Int) -> Unit,
     onFillSingles: () -> Unit,
     onAutoNotes: () -> Unit,
+    onCheckBoard: () -> Unit,
+    onBacktrackSafe: () -> Unit,
+    onClearAllNotes: () -> Unit,
+    onClearAllColors: () -> Unit,
     onSaveCheckpoint: () -> Unit,
     onRestoreCheckpoint: () -> Unit,
     onOpenKillerCombos: () -> Unit
@@ -109,7 +122,7 @@ internal fun GameToolsStrip(
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -133,8 +146,17 @@ internal fun GameToolsStrip(
                                 .clip(CircleShape)
                                 .background(swatch)
                                 .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), CircleShape)
-                                .clickable { onApplyColor(i + 1) }
-                        )
+                                .clickable { onApplyColor(i + 1) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (showColorblindMarkers) {
+                                Text(
+                                    text = CellHighlightSymbols[i],
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                                )
+                            }
+                        }
                     }
                     Surface(
                         shape = CircleShape,
@@ -150,7 +172,8 @@ internal fun GameToolsStrip(
                     Text(
                         text = "Drag to multi-select",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                 }
 
@@ -158,8 +181,12 @@ internal fun GameToolsStrip(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    ToolChip("Check", Icons.AutoMirrored.Rounded.FactCheck, onCheckBoard)
+                    ToolChip("Last Safe", Icons.Rounded.Restore, onBacktrackSafe)
                     ToolChip("Fill Singles", Icons.Rounded.Bolt, onFillSingles)
                     ToolChip("Auto-Notes", Icons.Rounded.AutoFixHigh, onAutoNotes)
+                    ToolChip("Clear Notes", Icons.Rounded.CleaningServices, onClearAllNotes)
+                    ToolChip("Clear Colors", Icons.Rounded.FormatColorReset, onClearAllColors)
                     ToolChip("Bookmark", Icons.Rounded.BookmarkAdd, onSaveCheckpoint)
                     if (hasCheckpoint) ToolChip("Restore", Icons.Rounded.History, onRestoreCheckpoint)
                     if (variant == SudokuVariant.KILLER_9X9) {
@@ -186,25 +213,49 @@ internal fun GameNumberPad(
     state: GameUiState,
     prefs: UserPreferences,
     onDigitTap: (Int) -> Unit,
-    onDigitLongPress: (Int) -> Unit
+    onDigitLongPress: (Int) -> Unit,
+    onEraseTap: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
-    val rows: List<List<Int>> = if (prefs.keypadLayout == KeypadLayout.NUMPAD_3X3) {
-        (1..gridSize).chunked(3)
-    } else {
-        listOf((1..gridSize).toList())
+    val isCompact2Row = prefs.keypadLayout == KeypadLayout.COMPACT_2_ROW
+    val rows: List<List<Int>> = when (prefs.keypadLayout) {
+        KeypadLayout.COMPACT_2_ROW -> if (gridSize == 6) {
+            listOf(listOf(1, 2, 3, 4), listOf(5, 6, 0))
+        } else {
+            listOf(listOf(1, 2, 3, 4, 5), listOf(6, 7, 8, 9, 0))
+        }
+        KeypadLayout.NUMPAD_3X3 -> (1..gridSize).chunked(3)
+        KeypadLayout.SINGLE_ROW -> listOf((1..gridSize).toList())
     }
-    val heightDp = if (prefs.keypadLayout == KeypadLayout.NUMPAD_3X3) 46 else 54
-    val spacingDp = if (prefs.keypadLayout == KeypadLayout.NUMPAD_3X3) 8.dp else 6.dp
+    val heightDp = when (prefs.keypadLayout) {
+        KeypadLayout.COMPACT_2_ROW -> 52
+        KeypadLayout.SINGLE_ROW -> 58
+        KeypadLayout.NUMPAD_3X3 -> 46
+    }
+    val spacingDp = when (prefs.keypadLayout) {
+        KeypadLayout.COMPACT_2_ROW -> 6.dp
+        KeypadLayout.SINGLE_ROW -> 3.dp
+        KeypadLayout.NUMPAD_3X3 -> 8.dp
+    }
 
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            rows.forEach { rowDigits ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(spacingDp)
-                ) {
-                    rowDigits.forEach { d ->
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        rows.forEach { rowDigits ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(spacingDp)
+            ) {
+                rowDigits.forEach { d ->
+                    if (d == 0 && isCompact2Row) {
+                        EraseKeyButton(
+                            active = state.isEraseMode,
+                            heightDp = heightDp,
+                            modifier = Modifier.weight(if (gridSize == 6) 2f else 1f),
+                            onClick = {
+                                if (prefs.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onEraseTap()
+                            }
+                        )
+                    } else {
                         DigitKeyButton(
                             digit = d,
                             gridSize = gridSize,
@@ -227,18 +278,40 @@ internal fun GameNumberPad(
                 }
             }
         }
+    }
+}
 
-        if (!prefs.zenModeEnabled) {
+@Composable
+private fun EraseKeyButton(
+    active: Boolean,
+    heightDp: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
+        border = if (active) BorderStroke(2.dp, MaterialTheme.colorScheme.onPrimaryContainer) else null,
+        modifier = modifier.height(heightDp.dp).clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Backspace,
+                contentDescription = "Erase",
+                modifier = Modifier.size(20.dp),
+                tint = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer
+            )
             Text(
-                text = when {
-                    state.isEraseMode -> "Erase mode active — tap cells to clear, or tap Erase / a digit to exit"
-                    state.lockedDigit != null -> "Digit ${state.lockedDigit} active — tap cells to fill/toggle, or tap ${state.lockedDigit} again to clear"
-                    prefs.digitFirstDefault -> "Tap a number to highlight & fill • Tap again to clear • Drag to multi-select"
-                    else -> "Cell-First mode — tap cell then digit • Long-press digit to lock"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
+                text = "Erase",
+                fontSize = 10.sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -332,7 +405,10 @@ private fun ToolbarButton(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

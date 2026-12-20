@@ -1,5 +1,7 @@
 package com.ascentdooku.sudoku
 
+import com.ascentdooku.sudoku.domain.engine.QoLHelpers
+import com.ascentdooku.sudoku.domain.engine.SudokuGenerator
 import com.ascentdooku.sudoku.domain.model.Difficulty
 import com.ascentdooku.sudoku.domain.model.SudokuPuzzle
 import com.ascentdooku.sudoku.domain.model.SudokuVariant
@@ -94,5 +96,41 @@ class GameHistoryAndOpsTest {
         val removed = BoardMutationOps.toggleNotesBatch(board, miniPuzzle.givens, added, setOf(1, 2), 5)
         assertNotNull(removed)
         assertTrue(removed!!.isEmpty())
+    }
+
+    @Test
+    fun findLastSafeStateAndReplayFramesWork() {
+        val history = GameHistory()
+        val b0 = miniPuzzle.givens.copyOf()
+        val b1 = b0.copyOf().apply { this[1] = miniPuzzle.solution[1] } // safe
+        val b2 = b1.copyOf().apply { this[2] = (miniPuzzle.solution[2] % 6) + 1 } // wrong
+
+        history.push(b0, b1, emptyMap(), emptyMap(), emptyMap(), emptyMap(), 1)
+        history.push(b1, b2, emptyMap(), emptyMap(), emptyMap(), emptyMap(), 2)
+
+        val safe = history.findLastSafeState(miniPuzzle.solution)
+        assertNotNull(safe)
+        assertArrayEquals(b1, safe!!.board)
+
+        val frames = history.buildReplayFrames(b0, b2)
+        assertEquals(3, frames.size)
+        assertArrayEquals(b0, frames[0])
+        assertArrayEquals(b1, frames[1])
+        assertArrayEquals(b2, frames[2])
+    }
+
+    @Test
+    fun challengeRoundTripAndCustomGraderWork() {
+        val puzzle = SudokuGenerator.generate(SudokuVariant.MINI_6X6, Difficulty.EASY)
+        val shared = QoLHelpers.buildChallengeText(puzzle, elapsedSeconds = 135L, mistakes = 1)
+        val parsed = QoLHelpers.parseChallengeText(shared)
+        assertNotNull(parsed)
+        assertEquals(SudokuVariant.MINI_6X6, parsed!!.variant)
+        assertArrayEquals(puzzle.givens, parsed.givens)
+        assertEquals(135L, parsed.target.targetSeconds)
+        assertEquals(1, parsed.target.targetMistakes)
+
+        val grade = QoLHelpers.gradeCustomPuzzle(puzzle.givens, puzzle.solution, puzzle.variant)
+        assertTrue(grade.estimatedDifficulty in SudokuVariant.MINI_6X6.supportedDifficulties)
     }
 }
