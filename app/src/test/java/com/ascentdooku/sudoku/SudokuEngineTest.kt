@@ -1,0 +1,130 @@
+package com.ascentdooku.sudoku
+
+import com.ascentdooku.sudoku.data.repository.SudokuRepository
+import com.ascentdooku.sudoku.domain.engine.BoardGeometry
+import com.ascentdooku.sudoku.domain.engine.LogicalCoachEngine
+import com.ascentdooku.sudoku.domain.engine.SudokuGenerator
+import com.ascentdooku.sudoku.domain.engine.SudokuSolver
+import com.ascentdooku.sudoku.domain.model.CoachTechnique
+import com.ascentdooku.sudoku.domain.model.Difficulty
+import com.ascentdooku.sudoku.domain.model.KillerCage
+import com.ascentdooku.sudoku.domain.model.SudokuVariant
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SudokuEngineTest {
+
+    @Test
+    fun generatesUniqueClassic9x9Puzzle() {
+        val puzzle = SudokuGenerator.generate(SudokuVariant.CLASSIC_9X9, Difficulty.MEDIUM, seed = 42L)
+        assertEquals(81, puzzle.givens.size)
+        assertEquals(81, puzzle.solution.size)
+        assertTrue(BoardGeometry.isBoardSolved(puzzle.solution, SudokuVariant.CLASSIC_9X9))
+        assertEquals(1, SudokuSolver.countSolutions(puzzle.givens, SudokuVariant.CLASSIC_9X9, limit = 2))
+    }
+
+    @Test
+    fun generatesUniqueDiagonal9x9Puzzle() {
+        val puzzle = SudokuGenerator.generate(SudokuVariant.DIAGONAL_9X9, Difficulty.EASY, seed = 101L)
+        assertTrue(BoardGeometry.isBoardSolved(puzzle.solution, SudokuVariant.DIAGONAL_9X9))
+        // Verify both main diagonals contain 1..9
+        val mainDiag = (0 until 9).map { puzzle.solution[it * 9 + it] }.toSet()
+        val antiDiag = (0 until 9).map { puzzle.solution[it * 9 + (8 - it)] }.toSet()
+        assertEquals((1..9).toSet(), mainDiag)
+        assertEquals((1..9).toSet(), antiDiag)
+        assertEquals(1, SudokuSolver.countSolutions(puzzle.givens, SudokuVariant.DIAGONAL_9X9, limit = 2))
+    }
+
+    @Test
+    fun generatesValidKiller9x9PuzzleWithPartitionedCages() {
+        val puzzle = SudokuGenerator.generate(SudokuVariant.KILLER_9X9, Difficulty.EASY, seed = 202L)
+        assertTrue(puzzle.cages.isNotEmpty())
+        val covered = puzzle.cages.flatMap { it.cells }
+        assertEquals(81, covered.size)
+        assertEquals((0 until 81).toSet(), covered.toSet())
+        for (cage in puzzle.cages) {
+            val digits = cage.cells.map { puzzle.solution[it] }
+            assertEquals(digits.size, digits.toSet().size)
+            assertEquals(cage.sum, digits.sum())
+        }
+        assertTrue(BoardGeometry.isBoardSolved(puzzle.solution, SudokuVariant.KILLER_9X9, puzzle.cages))
+    }
+
+    @Test
+    fun generatesUniqueMini6x6Puzzle() {
+        val puzzle = SudokuGenerator.generate(SudokuVariant.MINI_6X6, Difficulty.HARD, seed = 303L)
+        assertEquals(36, puzzle.givens.size)
+        assertTrue(BoardGeometry.isBoardSolved(puzzle.solution, SudokuVariant.MINI_6X6))
+        assertEquals(1, SudokuSolver.countSolutions(puzzle.givens, SudokuVariant.MINI_6X6, limit = 2))
+    }
+
+    @Test
+    fun dailyPuzzleIsDeterministicForSameDate() {
+        val a = SudokuGenerator.generateDaily("2026-12-20")
+        val b = SudokuGenerator.generateDaily("2026-12-20")
+        assertEquals(a.variant, b.variant)
+        assertEquals(a.difficulty, b.difficulty)
+        assertArrayEquals(a.givens, b.givens)
+        assertArrayEquals(a.solution, b.solution)
+        assertEquals(a.cages, b.cages)
+    }
+
+    @Test
+    fun coachDetectsNakedSingleAndMistake() {
+        val solution = intArrayOf(
+            1, 2, 3, 4, 5, 6,
+            4, 5, 6, 1, 2, 3,
+            2, 3, 1, 5, 6, 4,
+            5, 6, 4, 2, 3, 1,
+            3, 1, 2, 6, 4, 5,
+            6, 4, 5, 3, 1, 2
+        )
+        val board = solution.copyOf()
+        board[8] = 0
+        val singleHint = LogicalCoachEngine.findNextHint(board, solution, SudokuVariant.MINI_6X6)
+        assertNotNull(singleHint)
+        assertEquals(CoachTechnique.NAKED_SINGLE, singleHint!!.technique)
+        assertEquals(8, singleHint.placementCell)
+        assertEquals(6, singleHint.targetDigit)
+
+        // Introduce a mistake
+        board[8] = 1
+        val mistakeHint = LogicalCoachEngine.findNextHint(board, solution, SudokuVariant.MINI_6X6)
+        assertNotNull(mistakeHint)
+        assertEquals(CoachTechnique.FIX_MISTAKE, mistakeHint!!.technique)
+        assertEquals(8, mistakeHint.placementCell)
+    }
+
+    @Test
+    fun coachDetectsKillerCageSingle() {
+        val puzzle = SudokuGenerator.generate(SudokuVariant.KILLER_9X9, Difficulty.EASY, seed = 77L)
+        val board = puzzle.solution.copyOf()
+        val targetCage = puzzle.cages.first()
+        val emptyCell = targetCage.cells.first()
+        board[emptyCell] = 0
+
+        val hint = LogicalCoachEngine.findNextHint(board, puzzle.solution, SudokuVariant.KILLER_9X9, puzzle.cages)
+        assertNotNull(hint)
+        assertEquals(CoachTechnique.KILLER_CAGE_SINGLE, hint!!.technique)
+        assertEquals(emptyCell, hint.placementCell)
+        assertEquals(puzzle.solution[emptyCell], hint.targetDigit)
+    }
+
+    @Test
+    fun repositorySerializationRoundTripsCleanly() {
+        val arr = intArrayOf(1, 0, 3, 9, 5)
+        assertArrayEquals(arr, SudokuRepository.decodeIntArray(SudokuRepository.encodeIntArray(arr)))
+
+        val notes = mapOf(0 to setOf(1, 3, 7), 12 to setOf(4, 9))
+        assertEquals(notes, SudokuRepository.decodeNotes(SudokuRepository.encodeNotes(notes)))
+
+        val cages = listOf(
+            KillerCage(id = 1, sum = 15, cells = listOf(0, 1, 9)),
+            KillerCage(id = 2, sum = 7, cells = listOf(2, 3))
+        )
+        assertEquals(cages, SudokuRepository.decodeCages(SudokuRepository.encodeCages(cages)))
+    }
+}
