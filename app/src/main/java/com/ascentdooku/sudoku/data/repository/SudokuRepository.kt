@@ -10,10 +10,18 @@ import com.ascentdooku.sudoku.domain.model.SudokuPuzzle
 import com.ascentdooku.sudoku.domain.model.SudokuVariant
 import kotlinx.coroutines.flow.Flow
 
+data class BoardCheckpoint(
+    val board: IntArray,
+    val notes: Map<Int, Set<Int>>,
+    val cellColors: Map<Int, Int>
+)
+
 data class SavedGameSnapshot(
     val puzzle: SudokuPuzzle,
     val currentBoard: IntArray,
     val notes: Map<Int, Set<Int>>,
+    val cellColors: Map<Int, Int>,
+    val checkpoint: BoardCheckpoint?,
     val elapsedSeconds: Long,
     val mistakes: Int,
     val hintsUsed: Int,
@@ -47,6 +55,8 @@ class SudokuRepository(private val dao: SudokuDao) {
             puzzle = puzzle,
             currentBoard = decodeIntArray(entity.currentBoardCsv),
             notes = decodeNotes(entity.notesEncoded),
+            cellColors = decodeCellColors(entity.cellColorsEncoded),
+            checkpoint = decodeCheckpoint(entity.checkpointEncoded),
             elapsedSeconds = entity.elapsedSeconds,
             mistakes = entity.mistakes,
             hintsUsed = entity.hintsUsed,
@@ -58,6 +68,8 @@ class SudokuRepository(private val dao: SudokuDao) {
         puzzle: SudokuPuzzle,
         currentBoard: IntArray,
         notes: Map<Int, Set<Int>>,
+        cellColors: Map<Int, Int> = emptyMap(),
+        checkpoint: BoardCheckpoint? = null,
         elapsedSeconds: Long,
         mistakes: Int,
         hintsUsed: Int
@@ -77,7 +89,9 @@ class SudokuRepository(private val dao: SudokuDao) {
                 elapsedSeconds = elapsedSeconds,
                 mistakes = mistakes,
                 hintsUsed = hintsUsed,
-                updatedAt = System.currentTimeMillis()
+                updatedAt = System.currentTimeMillis(),
+                cellColorsEncoded = encodeCellColors(cellColors),
+                checkpointEncoded = encodeCheckpoint(checkpoint)
             )
         )
     }
@@ -164,6 +178,45 @@ class SudokuRepository(private val dao: SudokuDao) {
                     KillerCage(id = id, sum = sum, cells = cells)
                 } else null
             }
+        }
+
+        fun encodeCellColors(colors: Map<Int, Int>): String =
+            colors.entries
+                .filter { it.value > 0 }
+                .joinToString(";") { (cell, colorIdx) -> "$cell:$colorIdx" }
+
+        fun decodeCellColors(encoded: String): Map<Int, Int> {
+            if (encoded.isBlank()) return emptyMap()
+            val map = LinkedHashMap<Int, Int>()
+            for (part in encoded.split(";")) {
+                val kv = part.split(":")
+                if (kv.size == 2) {
+                    val cell = kv[0].toIntOrNull() ?: continue
+                    val color = kv[1].toIntOrNull() ?: continue
+                    if (color > 0) map[cell] = color
+                }
+            }
+            return map
+        }
+
+        fun encodeCheckpoint(cp: BoardCheckpoint?): String {
+            if (cp == null) return ""
+            return listOf(
+                encodeIntArray(cp.board),
+                encodeNotes(cp.notes),
+                encodeCellColors(cp.cellColors)
+            ).joinToString("#")
+        }
+
+        fun decodeCheckpoint(encoded: String): BoardCheckpoint? {
+            if (encoded.isBlank()) return null
+            val parts = encoded.split("#")
+            if (parts.size < 2) return null
+            val board = decodeIntArray(parts[0])
+            if (board.isEmpty()) return null
+            val notes = decodeNotes(parts[1])
+            val colors = if (parts.size >= 3) decodeCellColors(parts[2]) else emptyMap()
+            return BoardCheckpoint(board = board, notes = notes, cellColors = colors)
         }
     }
 }

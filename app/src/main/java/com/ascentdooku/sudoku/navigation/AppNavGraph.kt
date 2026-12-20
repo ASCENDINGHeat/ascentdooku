@@ -107,6 +107,10 @@ fun AppNavGraph(
                         gameViewModel.startNewGame(variant, difficulty)
                         navController.navigate("game")
                     },
+                    onStartCustomPuzzle = { puzzle ->
+                        gameViewModel.startCustomGame(puzzle)
+                        navController.navigate("game")
+                    },
                     onResumeGame = { slotKey ->
                         gameViewModel.resumeGame(slotKey)
                         navController.navigate("game")
@@ -165,6 +169,8 @@ fun AppNavGraph(
                     prefs = prefs,
                     onSelectTheme = { style -> scope.launch { prefsRepo.setThemeStyle(style) } },
                     onSelectDarkMode = { mode -> scope.launch { prefsRepo.setDarkMode(mode) } },
+                    onSelectKeypadLayout = { layout -> scope.launch { prefsRepo.setKeypadLayout(layout) } },
+                    onSelectBoardFontScale = { scale -> scope.launch { prefsRepo.setBoardFontScale(scale) } },
                     onToggleSetting = { key, value -> scope.launch { prefsRepo.updateBool(key, value) } }
                 )
             }

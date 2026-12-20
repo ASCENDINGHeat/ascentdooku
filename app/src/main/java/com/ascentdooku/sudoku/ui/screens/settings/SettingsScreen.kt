@@ -22,7 +22,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ascentdooku.sudoku.data.preferences.AppThemeStyle
+import com.ascentdooku.sudoku.data.preferences.BoardFontScale
 import com.ascentdooku.sudoku.data.preferences.DarkModePreference
+import com.ascentdooku.sudoku.data.preferences.KeypadLayout
 import com.ascentdooku.sudoku.data.preferences.UserPreferences
 
 @Composable
@@ -30,6 +32,8 @@ fun SettingsScreen(
     prefs: UserPreferences,
     onSelectTheme: (AppThemeStyle) -> Unit,
     onSelectDarkMode: (DarkModePreference) -> Unit,
+    onSelectKeypadLayout: (KeypadLayout) -> Unit,
+    onSelectBoardFontScale: (BoardFontScale) -> Unit,
     onToggleSetting: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -99,6 +103,40 @@ fun SettingsScreen(
             }
         }
 
+        // Keypad Layout & Font Scale
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Keypad Layout",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    KeypadLayout.entries.forEach { layout ->
+                        FilterChip(
+                            selected = prefs.keypadLayout == layout,
+                            onClick = { onSelectKeypadLayout(layout) },
+                            label = { Text(layout.displayName) }
+                        )
+                    }
+                }
+                Text(
+                    text = "Board Digit & Note Size",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BoardFontScale.entries.forEach { scale ->
+                        FilterChip(
+                            selected = prefs.boardFontScale == scale,
+                            onClick = { onSelectBoardFontScale(scale) },
+                            label = { Text(scale.displayName) }
+                        )
+                    }
+                }
+            }
+        }
+
         // Gameplay Rules & Assistance
         item {
             Text(
@@ -159,6 +197,12 @@ fun SettingsScreen(
                     onCheckedChange = { onToggleSetting("same_digit_highlight", it) }
                 )
                 QoLToggleRow(
+                    title = "Candidate Digit Filter",
+                    subtitle = "Highlight matching pencil-mark candidates whenever a digit is selected or locked",
+                    checked = prefs.candidateDigitFilter,
+                    onCheckedChange = { onToggleSetting("candidate_filter", it) }
+                )
+                QoLToggleRow(
                     title = "Remaining Digit Counts",
                     subtitle = "Display how many placements remain under each keypad button",
                     checked = prefs.showRemainingCounts,
@@ -187,6 +231,24 @@ fun SettingsScreen(
                     subtitle = "Subtle tactile tap feedback on board & keypad interactions",
                     checked = prefs.hapticsEnabled,
                     onCheckedChange = { onToggleSetting("haptics", it) }
+                )
+                QoLToggleRow(
+                    title = "Tactile Sound Effects",
+                    subtitle = "Synthesized subtle tap, pencil tick, mistake thud, and completion chimes",
+                    checked = prefs.soundEffectsEnabled,
+                    onCheckedChange = { onToggleSetting("sound_effects", it) }
+                )
+                QoLToggleRow(
+                    title = "Zen Mode",
+                    subtitle = "Hide timer, mistake counter, and Coach button for distraction-free solving",
+                    checked = prefs.zenModeEnabled,
+                    onCheckedChange = { onToggleSetting("zen_mode", it) }
+                )
+                QoLToggleRow(
+                    title = "Keep Screen Awake",
+                    subtitle = "Prevent the display from sleeping while solving a puzzle",
+                    checked = prefs.keepScreenAwake,
+                    onCheckedChange = { onToggleSetting("keep_screen_awake", it) }
                 )
             }
         }

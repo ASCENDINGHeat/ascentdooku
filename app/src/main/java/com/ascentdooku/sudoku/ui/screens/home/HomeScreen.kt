@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.School
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ascentdooku.sudoku.data.local.SavedGameEntity
 import com.ascentdooku.sudoku.domain.model.Difficulty
+import com.ascentdooku.sudoku.domain.model.SudokuPuzzle
 import com.ascentdooku.sudoku.domain.model.SudokuVariant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -56,6 +58,7 @@ fun HomeScreen(
     savedGames: List<SavedGameEntity>,
     completedDailyDates: Set<String>,
     onStartNewGame: (SudokuVariant, Difficulty) -> Unit,
+    onStartCustomPuzzle: (SudokuPuzzle) -> Unit,
     onResumeGame: (String) -> Unit,
     onStartDaily: (String) -> Unit,
     onOpenGuidebook: () -> Unit,
@@ -71,6 +74,7 @@ fun HomeScreen(
 
     var selectedVariant by remember { mutableStateOf(SudokuVariant.CLASSIC_9X9) }
     var selectedDifficulty by remember { mutableStateOf(Difficulty.MEDIUM) }
+    var showCustomDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -350,6 +354,41 @@ fun HomeScreen(
             }
         }
 
+        // Import / Custom Puzzle Card
+        item {
+            OutlinedCard(
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showCustomDialog = true }
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FileUpload,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Import or Create Custom Puzzle",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Paste an 81-char Sudoku string or tap cells to enter your own puzzle.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
         // Guidebook Quick Promo
         item {
             OutlinedCard(
@@ -384,6 +423,16 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (showCustomDialog) {
+        CustomPuzzleDialog(
+            onDismiss = { showCustomDialog = false },
+            onPlayCustomPuzzle = { puzzle ->
+                showCustomDialog = false
+                onStartCustomPuzzle(puzzle)
+            }
+        )
     }
 }
 

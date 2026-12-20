@@ -1,9 +1,11 @@
 package com.ascentdooku.sudoku.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -12,25 +14,42 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ascentdooku.sudoku.data.preferences.BoardFontScale
 import com.ascentdooku.sudoku.domain.engine.BoardGeometry
 import com.ascentdooku.sudoku.domain.model.CoachHint
 import com.ascentdooku.sudoku.domain.model.KillerCage
 import com.ascentdooku.sudoku.domain.model.SudokuVariant
 import com.ascentdooku.sudoku.ui.theme.LocalBoardColors
+
+/**
+ * 5 editorial highlight swatch colors (1-indexed: 1..5).
+ */
+val CellHighlightPalette: List<Color> = listOf(
+    Color(0xFFFDE68A), // 1: Warm Amber
+    Color(0xFFBBF7D0), // 2: Soft Sage
+    Color(0xFFBAE6FD), // 3: Sky Blue
+    Color(0xFFFECDD3), // 4: Soft Rose
+    Color(0xFFDDD6FE)  // 5: Lavender
+)
 
 @Composable
 fun SudokuBoard(
@@ -40,14 +59,21 @@ fun SudokuBoard(
     notes: Map<Int, Set<Int>>,
     cages: List<KillerCage>,
     selectedCell: Int?,
+    selectedCells: Set<Int> = emptySet(),
+    cellColors: Map<Int, Int> = emptyMap(),
+    pulsingCells: Set<Int> = emptySet(),
     highlightedDigit: Int?,
     conflicts: Set<Int>,
     coachHint: CoachHint?,
     showPeerHighlight: Boolean,
     showSameDigitHighlight: Boolean,
+    candidateDigitFilter: Boolean = true,
     showLiveConflicts: Boolean,
     showKillerRemaining: Boolean,
+    fontScale: BoardFontScale = BoardFontScale.STANDARD,
     onCellClick: (Int) -> Unit,
+    onDragSelectStart: ((Int) -> Unit)? = null,
+    onDragSelectExtend: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalBoardColors.current
@@ -85,15 +111,47 @@ fun SudokuBoard(
         map
     }
 
+    val pulseTint = Color(0xFF34D399).copy(alpha = 0.35f)
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
             .clip(RoundedCornerShape(10.dp))
             .background(colors.boardSurface)
+            .pointerInput(n, onCellClick) {
+                detectTapGestures { offset ->
+                    val cellW = size.width.toFloat() / n
+                    val cellH = size.height.toFloat() / n
+                    val c = (offset.x / cellW).toInt().coerceIn(0, n - 1)
+                    val r = (offset.y / cellH).toInt().coerceIn(0, n - 1)
+                    onCellClick(r * n + c)
+                }
+            }
+            .pointerInput(n, onDragSelectStart, onDragSelectExtend) {
+                if (onDragSelectStart != null && onDragSelectExtend != null) {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            val cellW = size.width.toFloat() / n
+                            val cellH = size.height.toFloat() / n
+                            val c = (offset.x / cellW).toInt().coerceIn(0, n - 1)
+                            val r = (offset.y / cellH).toInt().coerceIn(0, n - 1)
+                            onDragSelectStart(r * n + c)
+                        },
+                        onDrag = { change, _ ->
+                            val pos = change.position
+                            val cellW = size.width.toFloat() / n
+                            val cellH = size.height.toFloat() / n
+                            val c = (pos.x / cellW).toInt().coerceIn(0, n - 1)
+                            val r = (pos.y / cellH).toInt().coerceIn(0, n - 1)
+                            onDragSelectExtend(r * n + c)
+                        }
+                    )
+                }
+            }
     ) {
-        val digitFontSize = if (n == 6) 24.sp else 20.sp
-        val noteFontSize = if (n == 6) 10.sp else 8.sp
+        val digitFontSize = ((if (n == 6) 24f else 20f) * fontScale.multiplier).sp
+        val noteFontSize = ((if (n == 6) 10f else 8f) * fontScale.multiplier).sp
 
         // 1. Cell Grid Layer
         Column(modifier = Modifier.fillMaxSize()) {
@@ -107,34 +165,51 @@ fun SudokuBoard(
                         val idx = r * n + c
                         val value = board.getOrElse(idx) { 0 }
                         val isGiven = givens.getOrElse(idx) { 0 } != 0
-                        val isSelected = selectedCell == idx
+                        val isSelected = selectedCell == idx || idx in selectedCells
                         val isConflict = showLiveConflicts && idx in conflicts
                         val isSameDigit = showSameDigitHighlight && highlightedDigit != null && value == highlightedDigit && value != 0
-                        val isPeer = showPeerHighlight && idx in peers
+                        val isPeer = showPeerHighlight && selectedCells.size <= 1 && idx in peers
                         val isDiagonal = BoardGeometry.isOnAnyDiagonal(idx, variant)
                         val isCoachPrimary = coachHint != null && idx in coachHint.primaryCells
                         val isCoachSecondary = coachHint != null && idx in coachHint.secondaryCells
+                        val isPulsing = idx in pulsingCells
+                        val userColorIdx = cellColors[idx] ?: 0
+                        val userColor = if (userColorIdx in 1..CellHighlightPalette.size) {
+                            CellHighlightPalette[userColorIdx - 1].copy(alpha = 0.42f)
+                        } else null
 
-                        val cellBg = when {
+                        val cellNotes = notes[idx]
+                        val hasFilteredCandidate = candidateDigitFilter &&
+                            value == 0 &&
+                            highlightedDigit != null &&
+                            cellNotes != null &&
+                            highlightedDigit in cellNotes
+
+                        val targetBg = when {
+                            isPulsing -> pulseTint
                             isCoachPrimary -> colors.coachPrimaryBg
                             isSelected -> colors.selectedCell
                             isConflict -> colors.conflictBg
                             isCoachSecondary -> colors.coachSecondaryBg
+                            userColor != null -> userColor
                             isSameDigit -> colors.sameDigitCell
+                            hasFilteredCandidate -> colors.sameDigitCell.copy(alpha = 0.55f)
                             isPeer -> colors.peerCell
                             isDiagonal -> colors.diagonalTint
                             else -> colors.boardSurface
                         }
 
+                        val animatedBg by animateColorAsState(
+                            targetValue = targetBg,
+                            animationSpec = tween(durationMillis = if (isPulsing) 220 else 140),
+                            label = "cell_bg_$idx"
+                        )
+
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxSize()
-                                .background(cellBg)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) { onCellClick(idx) },
+                                .background(animatedBg),
                             contentAlignment = Alignment.Center
                         ) {
                             // Killer Cage Sum Label
@@ -164,16 +239,13 @@ fun SudokuBoard(
                                     },
                                     textAlign = TextAlign.Center
                                 )
-                            } else {
-                                val cellNotes = notes[idx]
-                                if (!cellNotes.isNullOrEmpty()) {
-                                    NotesSubGrid(
-                                        gridSize = n,
-                                        notes = cellNotes,
-                                        highlightedDigit = highlightedDigit,
-                                        noteFontSize = noteFontSize
-                                    )
-                                }
+                            } else if (!cellNotes.isNullOrEmpty()) {
+                                NotesSubGrid(
+                                    gridSize = n,
+                                    notes = cellNotes,
+                                    highlightedDigit = if (candidateDigitFilter) highlightedDigit else null,
+                                    noteFontSize = noteFontSize
+                                )
                             }
                         }
                     }
@@ -181,7 +253,7 @@ fun SudokuBoard(
             }
         }
 
-        // 2. Grid Lines, Killer Cages, and Coach Highlight Overlay Layer
+        // 2. Grid Lines, Killer Cages, Multi-Selection Rings, and Coach Highlight Overlay Layer
         Canvas(modifier = Modifier.fillMaxSize()) {
             val cellW = size.width / n
             val cellH = size.height / n
@@ -248,7 +320,7 @@ fun SudokuBoard(
                 }
             }
 
-            // Thin inner lines
+            // Thin & thick inner grid lines
             for (i in 1 until n) {
                 val x = i * cellW
                 val y = i * cellH
@@ -275,6 +347,21 @@ fun SudokuBoard(
                 style = Stroke(width = thickStroke * 1.2f)
             )
 
+            // Multi-selection border highlight when >1 cell selected
+            if (selectedCells.size > 1) {
+                val multiStroke = 2.dp.toPx()
+                for (cell in selectedCells) {
+                    val r = cell / n
+                    val c = cell % n
+                    drawRect(
+                        color = colors.userText.copy(alpha = 0.7f),
+                        topLeft = Offset(c * cellW + 1.5f, r * cellH + 1.5f),
+                        size = Size(cellW - 3f, cellH - 3f),
+                        style = Stroke(width = multiStroke)
+                    )
+                }
+            }
+
             // Coach primary cell rings
             if (coachHint != null) {
                 val coachStroke = 2.5.dp.toPx()
@@ -284,7 +371,7 @@ fun SudokuBoard(
                     drawRect(
                         color = colors.coachPrimaryBorder,
                         topLeft = Offset(c * cellW + 1.5f, r * cellH + 1.5f),
-                        size = androidx.compose.ui.geometry.Size(cellW - 3f, cellH - 3f),
+                        size = Size(cellW - 3f, cellH - 3f),
                         style = Stroke(width = coachStroke)
                     )
                 }
@@ -317,10 +404,20 @@ private fun NotesSubGrid(
                 for (c in 0 until cols) {
                     val d = r * cols + c + 1
                     val present = d in notes
+                    val isHighlighted = present && d == highlightedDigit
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxSize(),
+                            .fillMaxSize()
+                            .then(
+                                if (isHighlighted) {
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(colors.userText.copy(alpha = 0.18f))
+                                } else {
+                                    Modifier
+                                }
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         if (present) {
@@ -328,8 +425,8 @@ private fun NotesSubGrid(
                                 text = d.toString(),
                                 fontSize = noteFontSize,
                                 lineHeight = noteFontSize,
-                                fontWeight = if (d == highlightedDigit) FontWeight.Bold else FontWeight.Normal,
-                                color = if (d == highlightedDigit) colors.userText else colors.noteText,
+                                fontWeight = if (isHighlighted) FontWeight.ExtraBold else FontWeight.Normal,
+                                color = if (isHighlighted) colors.userText else colors.noteText,
                                 textAlign = TextAlign.Center
                             )
                         }

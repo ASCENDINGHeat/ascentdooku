@@ -18,7 +18,9 @@ data class SavedGameEntity(
     val elapsedSeconds: Long,
     val mistakes: Int,
     val hintsUsed: Int,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val cellColorsEncoded: String = "",
+    val checkpointEncoded: String = ""
 )
 
 @Entity(tableName = "game_records")
