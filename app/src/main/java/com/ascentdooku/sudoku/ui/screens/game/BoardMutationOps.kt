@@ -114,18 +114,21 @@ internal object BoardMutationOps {
         val newBoard = board.copyOf()
         val updatedNotes = notes.toMutableMap()
         var placedCount = 0
+        var firstPlaced: Int? = null
         for ((cell, cands) in singles) {
             if (newBoard[cell] == 0) {
                 val digit = cands.first()
+                if (!BoardGeometry.isPlacementValid(newBoard, cell, digit, puzzle.variant, puzzle.cages)) continue
                 newBoard[cell] = digit
                 updatedNotes.remove(cell)
+                if (firstPlaced == null) firstPlaced = cell
                 placedCount++
                 if (autoRemoveNotes) {
                     stripPeerNotes(updatedNotes, cell, digit, puzzle.variant, puzzle.cages)
                 }
             }
         }
-        return if (placedCount == 0) null else NakedSinglesResult(newBoard, updatedNotes, placedCount, singles.keys.firstOrNull())
+        return if (placedCount == 0) null else NakedSinglesResult(newBoard, updatedNotes, placedCount, firstPlaced)
     }
 
     fun applyCandidateEliminations(

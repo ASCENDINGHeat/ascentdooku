@@ -79,7 +79,12 @@ data class UserPreferences(
     val boardFontScale: BoardFontScale = BoardFontScale.STANDARD
 )
 
-class UserPreferencesRepository(private val context: Context) {
+interface UserPreferencesSource {
+    val preferences: Flow<UserPreferences>
+    suspend fun updateBool(pref: BoolPref, value: Boolean)
+}
+
+class UserPreferencesRepository(private val context: Context) : UserPreferencesSource {
 
     private object StringKeys {
         val THEME_STYLE = stringPreferencesKey("theme_style")
@@ -95,7 +100,7 @@ class UserPreferencesRepository(private val context: Context) {
 
     private operator fun Preferences.get(pref: BoolPref): Boolean = this[pref.prefKey] ?: pref.defaultValue
 
-    val preferences: Flow<UserPreferences> = context.dataStore.data.map { p ->
+    override val preferences: Flow<UserPreferences> = context.dataStore.data.map { p ->
         UserPreferences(
             themeStyle = p.enumPref(StringKeys.THEME_STYLE, AppThemeStyle.PAPER_INK),
             darkMode = p.enumPref(StringKeys.DARK_MODE, DarkModePreference.SYSTEM),
@@ -126,5 +131,5 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setDarkMode(mode: DarkModePreference) { context.dataStore.edit { it[StringKeys.DARK_MODE] = mode.name } }
     suspend fun setKeypadLayout(layout: KeypadLayout) { context.dataStore.edit { it[StringKeys.KEYPAD_LAYOUT] = layout.name } }
     suspend fun setBoardFontScale(scale: BoardFontScale) { context.dataStore.edit { it[StringKeys.BOARD_FONT_SCALE] = scale.name } }
-    suspend fun updateBool(pref: BoolPref, value: Boolean) { context.dataStore.edit { it[pref.prefKey] = value } }
+    override suspend fun updateBool(pref: BoolPref, value: Boolean) { context.dataStore.edit { it[pref.prefKey] = value } }
 }

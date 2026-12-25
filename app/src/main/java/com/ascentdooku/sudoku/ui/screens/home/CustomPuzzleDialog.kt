@@ -28,6 +28,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +72,10 @@ fun CustomPuzzleDialog(
     var gradePreview by remember { mutableStateOf<String?>(null) }
 
     val detectedChallenge = remember(rawString) { QoLHelpers.parseChallengeText(rawString) }
+
+    LaunchedEffect(detectedChallenge) {
+        detectedChallenge?.let { variant = it.variant }
+    }
 
     fun setCellDigit(digit: Int) {
         val cell = selectedCell ?: return
@@ -119,7 +124,8 @@ fun CustomPuzzleDialog(
             if (err != null || puzzle == null) {
                 errorMessage = err ?: "Invalid puzzle."
             } else if (startImmediately) {
-                onPlayCustomPuzzle(puzzle, detectedChallenge?.target, summary)
+                val target = if (selectedTab == 0) detectedChallenge?.target else null
+                onPlayCustomPuzzle(puzzle, target, summary)
             } else {
                 gradePreview = summary
             }
@@ -158,10 +164,9 @@ fun CustomPuzzleDialog(
                     OutlinedTextField(
                         value = rawString,
                         onValueChange = { next ->
-                            rawString = next
+                            rawString = if (next.length > 1024) next.take(1024) else next
                             errorMessage = null
                             gradePreview = null
-                            QoLHelpers.parseChallengeText(next)?.let { variant = it.variant }
                         },
                         label = { Text("${variant.cellCount}-char puzzle or ASCENT challenge") },
                         placeholder = {

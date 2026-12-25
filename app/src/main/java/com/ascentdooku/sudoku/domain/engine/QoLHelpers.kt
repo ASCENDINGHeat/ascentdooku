@@ -39,21 +39,26 @@ object QoLHelpers {
      * Accepts '0', '.', or '_' as empty cells and ignores whitespace/newlines.
      */
     fun parseBoardString(raw: String, variant: SudokuVariant): IntArray? {
-        val digits = ArrayList<Int>(variant.cellCount)
+        if (raw.length > variant.cellCount * 8 + 64) return null
+        val out = IntArray(variant.cellCount)
         val maxDigit = variant.gridSize
+        var idx = 0
         for (ch in raw) {
             when {
                 ch.isWhitespace() -> continue
-                ch == '.' || ch == '_' || ch == '0' -> digits.add(0)
+                ch == '.' || ch == '_' || ch == '0' -> {
+                    if (idx >= out.size) return null
+                    out[idx++] = 0
+                }
                 ch in '1'..'9' -> {
                     val d = ch - '0'
-                    if (d > maxDigit) return null
-                    digits.add(d)
+                    if (d > maxDigit || idx >= out.size) return null
+                    out[idx++] = d
                 }
                 else -> return null
             }
         }
-        return if (digits.size == variant.cellCount) digits.toIntArray() else null
+        return if (idx == out.size) out else null
     }
 
     /**
@@ -65,17 +70,21 @@ object QoLHelpers {
             return CustomPuzzleValidation.Invalid("Expected ${variant.cellCount} cells for ${variant.displayName}.")
         }
         val clueCount = givens.count { it != 0 }
-        if (variant == SudokuVariant.CLASSIC_9X9 && clueCount < 17) {
-            return CustomPuzzleValidation.Invalid("Classic 9×9 requires at least 17 clues (currently $clueCount).")
+        val minClues = when (variant) {
+            SudokuVariant.CLASSIC_9X9 -> 17
+            SudokuVariant.DIAGONAL_9X9 -> 12
+            SudokuVariant.MINI_6X6 -> 8
+            SudokuVariant.KILLER_9X9 -> 1
         }
-        if (clueCount == 0) {
-            return CustomPuzzleValidation.Invalid("Enter at least a few starting digits first.")
+        if (clueCount < minClues) {
+            return CustomPuzzleValidation.Invalid("${variant.displayName} requires at least $minClues clues (currently $clueCount).")
         }
         if (BoardGeometry.findConflicts(givens, variant, emptyList()).isNotEmpty()) {
             return CustomPuzzleValidation.Invalid("Board has conflicting digits in the starting clues.")
         }
 
-        val solutions = SudokuSolver.countSolutions(givens, variant, emptyList(), limit = 2)
+        val solutions = SudokuSolver.countSolutions(givens, variant, emptyList(), limit = 2, maxSteps = 200_000)
+        if (solutions < 0) return CustomPuzzleValidation.Invalid("Puzzle is too sparse to verify uniqueness — add more starting clues.")
         if (solutions == 0) return CustomPuzzleValidation.Invalid("This puzzle has no valid solution.")
         if (solutions > 1) return CustomPuzzleValidation.Invalid("This puzzle has multiple solutions — add more clues for a unique solution.")
 
@@ -259,14 +268,16 @@ object QoLHelpers {
 
     /** Detects and parses an `ASCENT|<VARIANT>|<givens>|<seconds>|<mistakes>` challenge string. */
     fun parseChallengeText(raw: String): ChallengePayload? {
+        if (raw.length > 4096) return null
         val line = raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("ASCENT|") } ?: return null
-        val parts = line.split('|')
+        if (line.length > 512) return null
+        val parts = line.split('|', limit = 6)
         if (parts.size != 5) return null
         val variant = runCatching { SudokuVariant.valueOf(parts[1]) }.getOrNull() ?: return null
         if (variant == SudokuVariant.KILLER_9X9) return null
         val givens = parseBoardString(parts[2], variant) ?: return null
-        val seconds = parts[3].toLongOrNull()?.coerceAtLeast(0L) ?: return null
-        val mistakes = parts[4].toIntOrNull()?.coerceAtLeast(0) ?: return null
+        val seconds = parts[3].toLongOrNull()?.takeIf { it in 0L..604_800L } ?: return null
+        val mistakes = parts[4].toIntOrNull()?.takeIf { it in 0..999 } ?: return null
         return ChallengePayload(variant, givens, ChallengeTarget(seconds, mistakes))
     }
 
@@ -319,7 +330,8 @@ object QoLHelpers {
             CoachTechnique.NAKED_PAIR in seenTechniques ||
                 CoachTechnique.HIDDEN_PAIR in seenTechniques ||
                 CoachTechnique.POINTING_PAIR in seenTechniques ||
-                CoachTechnique.BOX_LINE_REDUCTION in seenTechniques -> Difficulty.HARD
+                CoachTechnique.BOX_LINE_REDUCTION in seenTechniques ||
+                CoachTechnique.KILLER_CAGE_COMBINATION in seenTechniques -> Difficulty.HARD
             CoachTechnique.HIDDEN_SINGLE in seenTechniques -> Difficulty.MEDIUM
             else -> Difficulty.EASY
         }

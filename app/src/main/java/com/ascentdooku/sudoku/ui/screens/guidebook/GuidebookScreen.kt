@@ -33,6 +33,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,11 +58,20 @@ import com.ascentdooku.sudoku.ui.theme.LocalBoardColors
 fun GuidebookScreen(
     completedDrillIds: Set<String>,
     initialGuideId: String? = null,
+    onConsumeInitialGuide: () -> Unit = {},
     onDrillCompleted: (guideId: String, attempts: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var activeGuide by remember(initialGuideId) { mutableStateOf(initialGuideId?.let(GuidebookCatalog::byId)) }
-    var runningDrill by remember { mutableStateOf(false) }
+    var activeGuide by remember { mutableStateOf(initialGuideId?.let(GuidebookCatalog::byId)) }
+    var runningDrill by remember(activeGuide?.id) { mutableStateOf(false) }
+
+    LaunchedEffect(initialGuideId) {
+        if (initialGuideId != null) {
+            activeGuide = GuidebookCatalog.byId(initialGuideId)
+            runningDrill = false
+            onConsumeInitialGuide()
+        }
+    }
 
     val guide = activeGuide
     if (guide != null) {

@@ -1,11 +1,13 @@
 package com.ascentdooku.sudoku.ui.screens.game
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.CreationExtras
 import com.ascentdooku.sudoku.data.preferences.BoolPref
 import com.ascentdooku.sudoku.data.preferences.UserPreferences
-import com.ascentdooku.sudoku.data.preferences.UserPreferencesRepository
+import com.ascentdooku.sudoku.data.preferences.UserPreferencesSource
 import com.ascentdooku.sudoku.data.repository.BoardCheckpoint
 import com.ascentdooku.sudoku.data.repository.SudokuRepository
 import com.ascentdooku.sudoku.domain.engine.BoardGeometry
@@ -18,9 +20,14 @@ import com.ascentdooku.sudoku.domain.model.Difficulty
 import com.ascentdooku.sudoku.domain.model.SudokuPuzzle
 import com.ascentdooku.sudoku.domain.model.SudokuVariant
 import com.ascentdooku.sudoku.ui.audio.SoundEvent
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -29,7 +36,11 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+internal const val ACTIVE_SLOT_KEY = "active_slot_key"
 
 data class GameUiState(
     val isLoading: Boolean = true,
@@ -49,7 +60,6 @@ data class GameUiState(
     val mistakes: Int = 0,
     val maxMistakes: Int = 3,
     val unlimitedMistakesOverride: Boolean = false,
-    val elapsedSeconds: Long = 0,
     val hintsUsed: Int = 0,
     val isPaused: Boolean = false,
     val isCompleted: Boolean = false,
@@ -63,11 +73,20 @@ data class GameUiState(
 
 class GameViewModel(
     private val repository: SudokuRepository,
-    private val prefsRepo: UserPreferencesRepository
+    private val prefsRepo: UserPreferencesSource,
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) : ViewModel() {
+
+    private val vmScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+    private val saveMutex = Mutex()
 
     private val _uiState = MutableStateFlow(GameUiState())
     val uiState: StateFlow<GameUiState> = _uiState.asStateFlow()
+
+    private val _elapsedSeconds = MutableStateFlow(0L)
+    val elapsedSeconds: StateFlow<Long> = _elapsedSeconds.asStateFlow()
 
     private val _prefs = MutableStateFlow(UserPreferences())
     val prefs: StateFlow<UserPreferences> = _prefs.asStateFlow()
@@ -77,12 +96,26 @@ class GameViewModel(
 
     private val history = GameHistory()
     private var completedHouseKeys: Set<String> = emptySet()
+    private var activeSessionCompleted = false
+    private var lossRecordedForPuzzleId: String? = null
+    private var loadJob: Job? = null
+    private var hintJob: Job? = null
     private var timerJob: Job? = null
     private var pulseJob: Job? = null
     private var checkJob: Job? = null
 
     init {
-        viewModelScope.launch { prefsRepo.preferences.collect { _prefs.value = it } }
+        vmScope.launch { prefsRepo.preferences.collect { _prefs.value = it } }
+        savedStateHandle.get<String>(ACTIVE_SLOT_KEY)?.let { restoredKey ->
+            if (_uiState.value.puzzle == null) resumeGame(restoredKey)
+        }
+    }
+
+    fun ensurePuzzleLoaded() {
+        if (_uiState.value.puzzle != null || loadJob?.isActive == true) return
+        val restored = savedStateHandle.get<String>(ACTIVE_SLOT_KEY)
+        if (restored != null) resumeGame(restored)
+        else startNewGame(SudokuVariant.CLASSIC_9X9, Difficulty.MEDIUM)
     }
 
     private fun GameUiState.isInteractive(): Boolean =
@@ -92,11 +125,18 @@ class GameViewModel(
         selectedCells.ifEmpty { selectedCell?.let { setOf(it) } ?: emptySet() }
 
     fun startNewGame(variant: SudokuVariant, difficulty: Difficulty) {
+        finalizePendingLossIfAny()
         resetInternalState()
+        savedStateHandle[ACTIVE_SLOT_KEY] = variant.name
+        _elapsedSeconds.value = 0L
         _uiState.value = GameUiState(isLoading = true)
-        viewModelScope.launch {
-            val puzzle = withContext(Dispatchers.Default) {
-                SudokuGenerator.generate(variant = variant, difficulty = difficulty)
+        loadJob = vmScope.launch {
+            val puzzle = withContext(computeDispatcher) {
+                SudokuGenerator.generate(
+                    variant = variant,
+                    difficulty = difficulty,
+                    checkCancelled = { ensureActive() }
+                )
             }
             activatePuzzle(puzzle = puzzle, persist = true)
         }
@@ -107,7 +147,9 @@ class GameViewModel(
         challengeTarget: ChallengeTarget? = null,
         gradeSummary: String? = null
     ) {
+        finalizePendingLossIfAny()
         resetInternalState()
+        savedStateHandle[ACTIVE_SLOT_KEY] = puzzle.slotKey
         val banner = when {
             challengeTarget != null -> {
                 val t = "%02d:%02d".format(challengeTarget.targetSeconds / 60, challengeTarget.targetSeconds % 60)
@@ -116,7 +158,7 @@ class GameViewModel(
             gradeSummary != null -> gradeSummary
             else -> "Custom puzzle loaded (unique solution verified)"
         }
-        viewModelScope.launch {
+        loadJob = vmScope.launch {
             activatePuzzle(
                 puzzle = puzzle,
                 statusBanner = banner,
@@ -127,32 +169,13 @@ class GameViewModel(
     }
 
     fun startDailyGame(isoDate: String) {
+        finalizePendingLossIfAny()
         resetInternalState()
+        val slotKey = "DAILY_$isoDate"
+        savedStateHandle[ACTIVE_SLOT_KEY] = slotKey
+        _elapsedSeconds.value = 0L
         _uiState.value = GameUiState(isLoading = true)
-        viewModelScope.launch {
-            val saved = repository.loadSavedGame("DAILY_$isoDate")
-            if (saved != null) {
-                activatePuzzle(
-                    puzzle = saved.puzzle,
-                    board = saved.currentBoard,
-                    notes = saved.notes,
-                    cellColors = saved.cellColors,
-                    checkpoint = saved.checkpoint,
-                    elapsed = saved.elapsedSeconds,
-                    mistakes = saved.mistakes,
-                    hintsUsed = saved.hintsUsed
-                )
-            } else {
-                val puzzle = withContext(Dispatchers.Default) { SudokuGenerator.generateDaily(isoDate) }
-                activatePuzzle(puzzle = puzzle, persist = true)
-            }
-        }
-    }
-
-    fun resumeGame(slotKey: String) {
-        resetInternalState()
-        _uiState.value = GameUiState(isLoading = true)
-        viewModelScope.launch {
+        loadJob = vmScope.launch {
             val saved = repository.loadSavedGame(slotKey)
             if (saved != null) {
                 activatePuzzle(
@@ -163,7 +186,37 @@ class GameViewModel(
                     checkpoint = saved.checkpoint,
                     elapsed = saved.elapsedSeconds,
                     mistakes = saved.mistakes,
-                    hintsUsed = saved.hintsUsed
+                    hintsUsed = saved.hintsUsed,
+                    unlimitedMistakesOverride = saved.mistakes >= 3
+                )
+            } else {
+                val puzzle = withContext(computeDispatcher) {
+                    SudokuGenerator.generateDaily(isoDate, checkCancelled = { ensureActive() })
+                }
+                activatePuzzle(puzzle = puzzle, persist = true)
+            }
+        }
+    }
+
+    fun resumeGame(slotKey: String) {
+        finalizePendingLossIfAny()
+        resetInternalState()
+        savedStateHandle[ACTIVE_SLOT_KEY] = slotKey
+        _elapsedSeconds.value = 0L
+        _uiState.value = GameUiState(isLoading = true)
+        loadJob = vmScope.launch {
+            val saved = repository.loadSavedGame(slotKey)
+            if (saved != null) {
+                activatePuzzle(
+                    puzzle = saved.puzzle,
+                    board = saved.currentBoard,
+                    notes = saved.notes,
+                    cellColors = saved.cellColors,
+                    checkpoint = saved.checkpoint,
+                    elapsed = saved.elapsedSeconds,
+                    mistakes = saved.mistakes,
+                    hintsUsed = saved.hintsUsed,
+                    unlimitedMistakesOverride = saved.mistakes >= 3
                 )
             } else {
                 startNewGame(SudokuVariant.CLASSIC_9X9, Difficulty.MEDIUM)
@@ -172,6 +225,8 @@ class GameViewModel(
     }
 
     private fun resetInternalState() {
+        loadJob?.cancel()
+        hintJob?.cancel()
         timerJob?.cancel()
         pulseJob?.cancel()
         checkJob?.cancel()
@@ -190,11 +245,16 @@ class GameViewModel(
         hintsUsed: Int = 0,
         statusBanner: String? = null,
         challengeTarget: ChallengeTarget? = null,
+        unlimitedMistakesOverride: Boolean = false,
         persist: Boolean = false
     ) {
+        activeSessionCompleted = false
+        lossRecordedForPuzzleId = null
+        savedStateHandle[ACTIVE_SLOT_KEY] = puzzle.slotKey
         history.checkpoint = checkpoint
         completedHouseKeys = QoLHelpers.findCompletedHouses(board, puzzle.variant, puzzle.cages).keys
         val conflicts = BoardGeometry.findConflicts(board, puzzle.variant, puzzle.cages)
+        _elapsedSeconds.value = elapsed
         _uiState.value = GameUiState(
             isLoading = false,
             puzzle = puzzle,
@@ -203,8 +263,8 @@ class GameViewModel(
             cellColors = cellColors,
             conflicts = conflicts,
             hasCheckpoint = checkpoint != null,
-            elapsedSeconds = elapsed,
             mistakes = mistakes,
+            unlimitedMistakesOverride = unlimitedMistakesOverride,
             hintsUsed = hintsUsed,
             statusBanner = statusBanner,
             challengeTarget = challengeTarget
@@ -213,14 +273,38 @@ class GameViewModel(
         startTimer()
     }
 
+    private fun finalizePendingLossIfAny() {
+        val state = _uiState.value
+        val puzzle = state.puzzle ?: return
+        if (!state.isGameOver || lossRecordedForPuzzleId == puzzle.id) return
+        lossRecordedForPuzzleId = puzzle.id
+        activeSessionCompleted = true
+        savedStateHandle[ACTIVE_SLOT_KEY] = null
+        val elapsed = _elapsedSeconds.value
+        val mistakes = state.mistakes
+        val hints = state.hintsUsed
+        vmScope.launch {
+            saveMutex.withLock {
+                repository.recordCompletion(
+                    puzzle = puzzle,
+                    elapsedSeconds = elapsed,
+                    mistakes = mistakes,
+                    hintsUsed = hints,
+                    isWon = false
+                )
+                repository.clearSavedGame(puzzle.slotKey)
+            }
+        }
+    }
+
     private fun startTimer() {
         timerJob?.cancel()
-        timerJob = viewModelScope.launch {
+        timerJob = vmScope.launch {
             while (true) {
                 delay(1000L)
                 val s = _uiState.value
                 if (!s.isLoading && s.isInteractive()) {
-                    _uiState.update { it.copy(elapsedSeconds = it.elapsedSeconds + 1) }
+                    _elapsedSeconds.update { it + 1 }
                 }
             }
         }
@@ -239,7 +323,7 @@ class GameViewModel(
         if (cellsToPulse.isNotEmpty()) {
             pulseJob?.cancel()
             _uiState.update { it.copy(pulsingCells = cellsToPulse) }
-            pulseJob = viewModelScope.launch {
+            pulseJob = vmScope.launch {
                 delay(700L)
                 _uiState.update { it.copy(pulsingCells = emptySet()) }
             }
@@ -288,17 +372,25 @@ class GameViewModel(
             )
         }
 
-        if (solved || gameOver) {
+        if (solved) {
             timerJob?.cancel()
-            viewModelScope.launch {
-                repository.recordCompletion(
-                    puzzle = puzzle,
-                    elapsedSeconds = _uiState.value.elapsedSeconds,
-                    mistakes = nextMistakes,
-                    hintsUsed = _uiState.value.hintsUsed,
-                    isWon = solved
-                )
+            activeSessionCompleted = true
+            savedStateHandle[ACTIVE_SLOT_KEY] = null
+            val elapsed = _elapsedSeconds.value
+            val hints = _uiState.value.hintsUsed
+            vmScope.launch {
+                saveMutex.withLock {
+                    repository.recordCompletion(
+                        puzzle = puzzle,
+                        elapsedSeconds = elapsed,
+                        mistakes = nextMistakes,
+                        hintsUsed = hints,
+                        isWon = true
+                    )
+                }
             }
+        } else if (gameOver) {
+            timerJob?.cancel()
         } else {
             persistCurrentState()
         }
@@ -370,7 +462,7 @@ class GameViewModel(
     fun toggleNotesMode() = _uiState.update { it.copy(isNotesMode = !it.isNotesMode) }
 
     fun toggleZenMode() {
-        viewModelScope.launch { prefsRepo.updateBool(BoolPref.ZEN_MODE, !_prefs.value.zenModeEnabled) }
+        vmScope.launch { prefsRepo.updateBool(BoolPref.ZEN_MODE, !_prefs.value.zenModeEnabled) }
     }
 
     fun applyCellColor(colorIndex: Int) {
@@ -426,12 +518,7 @@ class GameViewModel(
         )
     }
 
-    /**
-     * Hybrid Erase:
-     * - If Erase mode is already ON, turns it OFF.
-     * - If Erase mode is OFF and an editable selected cell has a value or notes, clears it once.
-     * - Otherwise (nothing selected, or selected cell is empty/given), activates Erase mode (clears active digit).
-     */
+    /** Toggles erase mode off, clears editable selected cells once if non-empty, or activates erase mode. */
     fun eraseSelected() {
         val state = _uiState.value
         val puzzle = state.puzzle ?: return
@@ -464,6 +551,10 @@ class GameViewModel(
         if (!state.isInteractive()) return
         if (state.conflicts.isNotEmpty()) {
             _uiState.update { it.copy(statusBanner = "Fix current conflicts before filling singles") }
+            return
+        }
+        if (state.board.indices.any { state.board[it] != 0 && state.board[it] != puzzle.solution[it] }) {
+            _uiState.update { it.copy(statusBanner = "Fix misplaced digits before filling singles (try Check Board)") }
             return
         }
         val res = BoardMutationOps.fillNakedSingles(state.board, state.notes, puzzle, _prefs.value.autoRemoveNotes)
@@ -588,7 +679,7 @@ class GameViewModel(
                 statusBanner = "Found ${wrong.size} incorrect digit${if (wrong.size == 1) "" else "s"}"
             )
         }
-        checkJob = viewModelScope.launch {
+        checkJob = vmScope.launch {
             delay(2500L)
             _uiState.update { it.copy(checkedWrongCells = emptySet()) }
         }
@@ -644,18 +735,27 @@ class GameViewModel(
             return
         }
 
-        val hint = LogicalCoachEngine.findNextHint(state.board, puzzle.solution, puzzle.variant, puzzle.cages, state.notes) ?: return
-        val focus = hint.primaryCells.firstOrNull()
-        _uiState.update {
-            it.copy(
-                coachHint = hint,
-                hintsUsed = it.hintsUsed + 1,
-                selectedCell = focus ?: it.selectedCell,
-                selectedCells = focus?.let { c -> setOf(c) } ?: it.selectedCells,
-                statusBanner = null
-            )
+        if (hintJob?.isActive == true) return
+        val boardSnap = state.board.copyOf()
+        val notesSnap = state.notes
+        hintJob = vmScope.launch {
+            val hint = withContext(computeDispatcher) {
+                LogicalCoachEngine.findNextHint(boardSnap, puzzle.solution, puzzle.variant, puzzle.cages, notesSnap)
+            } ?: return@launch
+            val cur = _uiState.value
+            if (!cur.isInteractive() || cur.puzzle?.id != puzzle.id || !cur.board.contentEquals(boardSnap)) return@launch
+            val focus = hint.primaryCells.firstOrNull()
+            _uiState.update {
+                it.copy(
+                    coachHint = hint,
+                    hintsUsed = it.hintsUsed + 1,
+                    selectedCell = focus ?: it.selectedCell,
+                    selectedCells = focus?.let { c -> setOf(c) } ?: it.selectedCells,
+                    statusBanner = null
+                )
+            }
+            persistCurrentState()
         }
-        persistCurrentState()
     }
 
     fun revealCoachStep2() {
@@ -668,6 +768,7 @@ class GameViewModel(
         val state = _uiState.value
         val puzzle = state.puzzle ?: return
         val hint = state.coachHint ?: return
+        if (!state.isInteractive()) return
 
         if (hint.placementCell != null && hint.targetDigit != null) {
             _uiState.update {
@@ -688,15 +789,31 @@ class GameViewModel(
         persistCurrentState()
     }
 
+    fun onAppBackgrounded() {
+        if (_uiState.value.isInteractive()) {
+            _uiState.update { it.copy(isPaused = true) }
+        }
+        persistCurrentState()
+    }
+
+    fun onLeaveGameScreen() {
+        if (_uiState.value.isGameOver) finalizePendingLossIfAny()
+        else persistCurrentState()
+    }
+
     fun continueUnlimitedAfterGameOver() {
         _uiState.update { it.copy(isGameOver = false, unlimitedMistakesOverride = true) }
+        persistCurrentState()
         startTimer()
     }
 
     fun restartCurrentPuzzle() {
-        val puzzle = _uiState.value.puzzle ?: return
+        finalizePendingLossIfAny()
+        val current = _uiState.value
+        val puzzle = current.puzzle ?: return
+        val target = current.challengeTarget
         resetInternalState()
-        activatePuzzle(puzzle = puzzle, statusBanner = "Puzzle restarted", persist = true)
+        activatePuzzle(puzzle = puzzle, statusBanner = "Puzzle restarted", challengeTarget = target, persist = true)
     }
 
     fun exportGivensString(): String? = _uiState.value.puzzle?.let { QoLHelpers.exportBoardString(it.givens) }
@@ -706,14 +823,14 @@ class GameViewModel(
     fun buildShareResultText(): String? {
         val state = _uiState.value
         val puzzle = state.puzzle ?: return null
-        return QoLHelpers.buildShareResultText(puzzle, state.elapsedSeconds, state.mistakes, state.hintsUsed)
+        return QoLHelpers.buildShareResultText(puzzle, _elapsedSeconds.value, state.mistakes, state.hintsUsed)
     }
 
     fun buildChallengeShareText(): String? {
         val state = _uiState.value
         val puzzle = state.puzzle ?: return null
         if (puzzle.variant == SudokuVariant.KILLER_9X9) return null
-        return QoLHelpers.buildChallengeText(puzzle, state.elapsedSeconds, state.mistakes)
+        return QoLHelpers.buildChallengeText(puzzle, _elapsedSeconds.value, state.mistakes)
     }
 
     fun buildReplayFrames(): List<IntArray> {
@@ -725,35 +842,51 @@ class GameViewModel(
     fun showTransientBanner(message: String) = _uiState.update { it.copy(statusBanner = message) }
 
     fun persistCurrentState() {
-        val state = _uiState.value
-        val puzzle = state.puzzle ?: return
-        if (state.isCompleted || state.isGameOver) return
-        viewModelScope.launch {
-            repository.saveGame(
-                puzzle = puzzle,
-                currentBoard = state.board,
-                notes = state.notes,
-                cellColors = state.cellColors,
-                checkpoint = history.checkpoint,
-                elapsedSeconds = state.elapsedSeconds,
-                mistakes = state.mistakes,
-                hintsUsed = state.hintsUsed
-            )
+        val initial = _uiState.value
+        val sessionId = initial.puzzle?.id ?: return
+        if (initial.isCompleted || initial.isGameOver || activeSessionCompleted) return
+        vmScope.launch {
+            saveMutex.withLock {
+                val latest = _uiState.value
+                val latestPuzzle = latest.puzzle ?: return@withLock
+                if (activeSessionCompleted || latest.isCompleted || latest.isGameOver || latestPuzzle.id != sessionId) {
+                    return@withLock
+                }
+                repository.saveGame(
+                    puzzle = latestPuzzle,
+                    currentBoard = latest.board.copyOf(),
+                    notes = latest.notes,
+                    cellColors = latest.cellColors,
+                    checkpoint = history.checkpoint,
+                    elapsedSeconds = _elapsedSeconds.value,
+                    mistakes = latest.mistakes,
+                    hintsUsed = latest.hintsUsed
+                )
+            }
         }
     }
 
+    internal fun clearForTest() {
+        resetInternalState()
+        vmScope.cancel()
+    }
+
     override fun onCleared() {
-        timerJob?.cancel()
-        pulseJob?.cancel()
-        checkJob?.cancel()
+        resetInternalState()
+        vmScope.cancel()
         super.onCleared()
     }
 
     class Factory(
         private val repository: SudokuRepository,
-        private val prefsRepo: UserPreferencesRepository
+        private val prefsRepo: UserPreferencesSource
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T = GameViewModel(repository, prefsRepo) as T
+        override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
+            GameViewModel(repository, prefsRepo, extras.createSavedStateHandle()) as T
+
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+            GameViewModel(repository, prefsRepo) as T
     }
 }

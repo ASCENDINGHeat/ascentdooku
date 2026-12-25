@@ -6,15 +6,19 @@ import kotlin.random.Random
 
 object SudokuSolver {
 
+    const val SEARCH_TRUNCATED = -1
+
     fun solve(
         board: IntArray,
         variant: SudokuVariant,
         cages: List<KillerCage> = emptyList(),
-        random: Random? = null
+        random: Random? = null,
+        maxSteps: Int = 250_000
     ): IntArray? {
         val work = board.copyOf()
         val cageByCell = buildCageMap(variant.cellCount, cages)
-        return if (backtrackSingle(work, variant, cageByCell, random)) work else null
+        val steps = IntArray(1)
+        return if (backtrackSingle(work, variant, cageByCell, random, maxSteps, steps)) work else null
     }
 
     fun countSolutions(
@@ -26,9 +30,9 @@ object SudokuSolver {
     ): Int {
         val work = board.copyOf()
         val cageByCell = buildCageMap(variant.cellCount, cages)
-        val counter = IntArray(2) // [solutionsFound, stepsUsed]
+        val counter = IntArray(3) // [solutionsFound, stepsUsed, truncatedFlag]
         backtrackCount(work, variant, cageByCell, limit, maxSteps, counter)
-        return counter[0]
+        return if (counter[2] != 0 && counter[0] < limit) SEARCH_TRUNCATED else counter[0]
     }
 
     private fun buildCageMap(cellCount: Int, cages: List<KillerCage>): Array<KillerCage?> {
@@ -72,8 +76,12 @@ object SudokuSolver {
         board: IntArray,
         variant: SudokuVariant,
         cageByCell: Array<KillerCage?>,
-        random: Random?
+        random: Random?,
+        maxSteps: Int,
+        steps: IntArray
     ): Boolean {
+        if (steps[0] >= maxSteps) return false
+        steps[0]++
         val (cell, mask) = findBestCell(board, variant, cageByCell)
         if (cell == -1) return true // Solved
         if (mask == 0) return false
@@ -84,7 +92,7 @@ object SudokuSolver {
         }
         for (d in digits) {
             board[cell] = d
-            if (backtrackSingle(board, variant, cageByCell, random)) return true
+            if (backtrackSingle(board, variant, cageByCell, random, maxSteps, steps)) return true
             board[cell] = 0
         }
         return false
@@ -98,7 +106,11 @@ object SudokuSolver {
         maxSteps: Int,
         counter: IntArray
     ) {
-        if (counter[0] >= limit || counter[1] >= maxSteps) return
+        if (counter[0] >= limit) return
+        if (counter[1] >= maxSteps) {
+            counter[2] = 1
+            return
+        }
         counter[1]++
 
         val (cell, mask) = findBestCell(board, variant, cageByCell)
@@ -114,7 +126,7 @@ object SudokuSolver {
             board[cell] = d
             backtrackCount(board, variant, cageByCell, limit, maxSteps, counter)
             board[cell] = 0
-            if (counter[0] >= limit || counter[1] >= maxSteps) return
+            if (counter[0] >= limit || counter[2] != 0) return
         }
     }
 

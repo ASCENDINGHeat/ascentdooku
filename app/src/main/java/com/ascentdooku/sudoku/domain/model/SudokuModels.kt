@@ -164,12 +164,3 @@ data class CoachHint(
     val eliminations: Map<Int, Set<Int>> = emptyMap(),
     val revealedStep2: Boolean = false
 )
-
-data class MoveRecord(
-    val index: Int,
-    val prevValue: Int,
-    val newValue: Int,
-    val prevNotes: Set<Int>,
-    val newNotes: Set<Int>,
-    val clearedPeerNotes: Map<Int, Int> = emptyMap()
-)

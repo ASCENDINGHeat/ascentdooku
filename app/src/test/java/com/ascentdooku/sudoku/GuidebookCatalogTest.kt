@@ -2,7 +2,9 @@ package com.ascentdooku.sudoku
 
 import com.ascentdooku.sudoku.domain.guidebook.DrillMode
 import com.ascentdooku.sudoku.domain.guidebook.GuidebookCatalog
+import com.ascentdooku.sudoku.domain.model.CoachTechnique
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,6 +28,14 @@ class GuidebookCatalogTest {
                     drill.notes[drill.targetCell]?.contains(drill.targetDigit) == true
                 )
             }
+        }
+    }
+
+    @Test
+    fun allCoachTechniqueGuideIdsResolveInCatalog() {
+        for (technique in CoachTechnique.entries) {
+            val guideId = technique.guideId ?: continue
+            assertNotNull("Missing guide for $technique ($guideId)", GuidebookCatalog.byId(guideId))
         }
     }
 }

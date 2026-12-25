@@ -12,7 +12,7 @@ import androidx.room.RoomDatabase
         DrillProgressEntity::class
     ],
     version = 2,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
 
@@ -28,7 +28,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "ascentdooku.db"
-                ).fallbackToDestructiveMigration(dropAllTables = true)
+                ).fallbackToDestructiveMigrationFrom(dropAllTables = true, 1)
                     .build()
                     .also { INSTANCE = it }
             }

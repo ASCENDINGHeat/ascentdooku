@@ -8,7 +8,10 @@ import com.ascentdooku.sudoku.domain.model.Difficulty
 import com.ascentdooku.sudoku.domain.model.KillerCage
 import com.ascentdooku.sudoku.domain.model.SudokuPuzzle
 import com.ascentdooku.sudoku.domain.model.SudokuVariant
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 
 data class BoardCheckpoint(
     val board: IntArray,
@@ -28,35 +31,69 @@ data class SavedGameSnapshot(
     val updatedAt: Long
 )
 
-class SudokuRepository(private val dao: SudokuDao) {
+class SudokuRepository(
+    private val dao: SudokuDao,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+) {
 
     fun observeSavedGames(): Flow<List<SavedGameEntity>> = dao.observeSavedGames()
     fun observeAllRecords(): Flow<List<GameRecordEntity>> = dao.observeAllRecords()
     fun observeCompletedDailyDates(): Flow<List<String>> = dao.observeCompletedDailyDates()
     fun observeDrillProgress(): Flow<List<DrillProgressEntity>> = dao.observeDrillProgress()
 
-    suspend fun loadSavedGame(slotKey: String): SavedGameSnapshot? {
-        val entity = dao.getSavedGame(slotKey) ?: return null
-        val variant = runCatching { SudokuVariant.valueOf(entity.variantName) }.getOrNull() ?: return null
-        val difficulty = runCatching { Difficulty.valueOf(entity.difficultyName) }.getOrNull() ?: return null
+    suspend fun loadSavedGame(slotKey: String): SavedGameSnapshot? = withContext(ioDispatcher) {
+        val entity = dao.getSavedGame(slotKey) ?: return@withContext null
+        val variant = runCatching { SudokuVariant.valueOf(entity.variantName) }.getOrNull() ?: return@withContext null
+        val difficulty = runCatching { Difficulty.valueOf(entity.difficultyName) }.getOrNull() ?: return@withContext null
+        val cellCount = variant.cellCount
+        val maxDigit = variant.gridSize
+
+        val givens = decodeIntArray(entity.givensCsv)
+        val solution = decodeIntArray(entity.solutionCsv)
+        val currentBoard = decodeIntArray(entity.currentBoardCsv)
+        if (givens.size != cellCount || solution.size != cellCount || currentBoard.size != cellCount) {
+            return@withContext null
+        }
+        if (givens.any { it !in 0..maxDigit } || solution.any { it !in 1..maxDigit } || currentBoard.any { it !in 0..maxDigit }) {
+            return@withContext null
+        }
+
+        val cages = decodeCages(entity.cagesEncoded)
+        if (variant == SudokuVariant.KILLER_9X9 &&
+            (cages.isEmpty() || cages.any { it.cells.isEmpty() || it.cells.any { c -> c !in 0 until cellCount } })
+        ) {
+            return@withContext null
+        }
+
+        val notes = sanitizeNotes(decodeNotes(entity.notesEncoded), cellCount, maxDigit)
+        val cellColors = sanitizeCellColors(decodeCellColors(entity.cellColorsEncoded), cellCount)
+        val checkpoint = decodeCheckpoint(entity.checkpointEncoded)?.let { cp ->
+            if (cp.board.size == cellCount && cp.board.all { it in 0..maxDigit }) {
+                cp.copy(
+                    notes = sanitizeNotes(cp.notes, cellCount, maxDigit),
+                    cellColors = sanitizeCellColors(cp.cellColors, cellCount)
+                )
+            } else null
+        }
+
         val puzzle = SudokuPuzzle(
             id = entity.puzzleId,
             variant = variant,
             difficulty = difficulty,
-            givens = decodeIntArray(entity.givensCsv),
-            solution = decodeIntArray(entity.solutionCsv),
-            cages = decodeCages(entity.cagesEncoded),
+            givens = givens,
+            solution = solution,
+            cages = cages,
             dailyDate = entity.dailyDate
         )
-        return SavedGameSnapshot(
+        SavedGameSnapshot(
             puzzle = puzzle,
-            currentBoard = decodeIntArray(entity.currentBoardCsv),
-            notes = decodeNotes(entity.notesEncoded),
-            cellColors = decodeCellColors(entity.cellColorsEncoded),
-            checkpoint = decodeCheckpoint(entity.checkpointEncoded),
-            elapsedSeconds = entity.elapsedSeconds,
-            mistakes = entity.mistakes,
-            hintsUsed = entity.hintsUsed,
+            currentBoard = currentBoard,
+            notes = notes,
+            cellColors = cellColors,
+            checkpoint = checkpoint,
+            elapsedSeconds = entity.elapsedSeconds.coerceAtLeast(0L),
+            mistakes = entity.mistakes.coerceAtLeast(0),
+            hintsUsed = entity.hintsUsed.coerceAtLeast(0),
             updatedAt = entity.updatedAt
         )
     }
@@ -70,7 +107,7 @@ class SudokuRepository(private val dao: SudokuDao) {
         elapsedSeconds: Long,
         mistakes: Int,
         hintsUsed: Int
-    ) {
+    ) = withContext(ioDispatcher) {
         dao.upsertSavedGame(
             SavedGameEntity(
                 slotKey = puzzle.slotKey,
@@ -93,7 +130,9 @@ class SudokuRepository(private val dao: SudokuDao) {
         )
     }
 
-    suspend fun clearSavedGame(slotKey: String) = dao.deleteSavedGame(slotKey)
+    suspend fun clearSavedGame(slotKey: String) = withContext(ioDispatcher) {
+        dao.deleteSavedGame(slotKey)
+    }
 
     suspend fun recordCompletion(
         puzzle: SudokuPuzzle,
@@ -101,7 +140,7 @@ class SudokuRepository(private val dao: SudokuDao) {
         mistakes: Int,
         hintsUsed: Int,
         isWon: Boolean
-    ) {
+    ) = withContext(ioDispatcher) {
         dao.insertRecord(
             GameRecordEntity(
                 variantName = puzzle.variant.name,
@@ -118,11 +157,22 @@ class SudokuRepository(private val dao: SudokuDao) {
         if (isWon) dao.deleteSavedGame(puzzle.slotKey)
     }
 
-    suspend fun markDrillCompleted(guideId: String, attempts: Int) {
+    suspend fun markDrillCompleted(guideId: String, attempts: Int) = withContext(ioDispatcher) {
         dao.upsertDrillProgress(DrillProgressEntity(guideId, System.currentTimeMillis(), attempts))
     }
 
     companion object {
+        private fun sanitizeNotes(notes: Map<Int, Set<Int>>, cellCount: Int, maxDigit: Int): Map<Int, Set<Int>> =
+            LinkedHashMap<Int, Set<Int>>().apply {
+                for ((cell, digits) in notes) {
+                    if (cell !in 0 until cellCount) continue
+                    val validDigits = digits.filterTo(LinkedHashSet()) { it in 1..maxDigit }
+                    if (validDigits.isNotEmpty()) put(cell, validDigits)
+                }
+            }
+
+        private fun sanitizeCellColors(colors: Map<Int, Int>, cellCount: Int): Map<Int, Int> =
+            colors.filterKeys { it in 0 until cellCount }
         private inline fun <V> decodeSemicolonMap(encoded: String, parseValue: (String) -> V?): Map<Int, V> {
             if (encoded.isBlank()) return emptyMap()
             return LinkedHashMap<Int, V>().apply {
@@ -159,7 +209,9 @@ class SudokuRepository(private val dao: SudokuDao) {
                 if (f.size != 3) return@mapNotNull null
                 val id = f[0].toIntOrNull() ?: return@mapNotNull null
                 val sum = f[1].toIntOrNull() ?: return@mapNotNull null
-                KillerCage(id = id, sum = sum, cells = f[2].split(",").mapNotNull { it.toIntOrNull() })
+                val cells = f[2].split(",").mapNotNull { it.toIntOrNull() }
+                if (cells.isEmpty()) return@mapNotNull null
+                KillerCage(id = id, sum = sum, cells = cells)
             }
         }
 

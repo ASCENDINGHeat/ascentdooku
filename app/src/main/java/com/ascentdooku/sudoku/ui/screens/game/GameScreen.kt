@@ -27,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +38,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ascentdooku.sudoku.data.preferences.KeypadLayout
 import com.ascentdooku.sudoku.domain.model.KillerCage
 import com.ascentdooku.sudoku.domain.model.SudokuVariant
@@ -46,6 +49,7 @@ import com.ascentdooku.sudoku.ui.audio.SoundEffectsPlayer
 import com.ascentdooku.sudoku.ui.components.BoardErgonomicsConfig
 import com.ascentdooku.sudoku.ui.components.SudokuBoard
 import com.ascentdooku.sudoku.ui.screens.home.formatTime
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun GameScreen(
@@ -54,16 +58,33 @@ fun GameScreen(
     onOpenSettings: () -> Unit,
     onOpenGuide: (String) -> Unit
 ) {
-    val state by viewModel.uiState.collectAsState()
-    val prefs by viewModel.prefs.collectAsState()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val soundPlayer = remember { SoundEffectsPlayer() }
 
     var showToolsStrip by remember { mutableStateOf(false) }
     var showKillerCombosSheet by remember { mutableStateOf(false) }
     var showReplayDialog by remember { mutableStateOf(false) }
-    var struckCombos by remember { mutableStateOf<Map<Int, Set<String>>>(emptyMap()) }
+    var struckCombos by remember(state.puzzle?.id) { mutableStateOf<Map<Int, Set<String>>>(emptyMap()) }
+
+    LaunchedEffect(Unit) {
+        viewModel.ensurePuzzleLoaded()
+    }
+
+    DisposableEffect(soundPlayer) {
+        onDispose { soundPlayer.release() }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) viewModel.onAppBackgrounded()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     DisposableEffect(prefs.keepScreenAwake) {
         val window = context.findActivity()?.window
@@ -71,7 +92,7 @@ fun GameScreen(
         else window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            viewModel.persistCurrentState()
+            viewModel.onLeaveGameScreen()
         }
     }
 
@@ -95,7 +116,7 @@ fun GameScreen(
                 zenModeEnabled = prefs.zenModeEnabled,
                 isPaused = state.isPaused,
                 hasCheckpoint = state.hasCheckpoint,
-                onBack = { viewModel.persistCurrentState(); onBack() },
+                onBack = { viewModel.onLeaveGameScreen(); onBack() },
                 onToggleZen = viewModel::toggleZenMode,
                 onTogglePause = viewModel::togglePause,
                 onSaveCheckpoint = viewModel::saveCheckpoint,
@@ -114,7 +135,7 @@ fun GameScreen(
                         viewModel.showTransientBanner("Copied current board string")
                     }
                 },
-                onRestart = viewModel::restartCurrentPuzzle,
+                onRestart = { struckCombos = emptyMap(); viewModel.restartCurrentPuzzle() },
                 onOpenSettings = onOpenSettings
             )
         }
@@ -164,7 +185,7 @@ fun GameScreen(
                         color = if (state.selectedCells.size > 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (prefs.showTimer) {
-                        Text(formatTime(state.elapsedSeconds), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        GameTimerText(viewModel.elapsedSeconds)
                     }
                 }
             }
@@ -252,7 +273,11 @@ fun GameScreen(
             }
 
             GamePrimaryToolbar(
-                state = state,
+                canUndo = state.canUndo,
+                canRedo = state.canRedo,
+                isEraseMode = state.isEraseMode,
+                isNotesMode = state.isNotesMode,
+                hasCoachHint = state.coachHint != null,
                 zenModeEnabled = prefs.zenModeEnabled,
                 showEraseInToolbar = prefs.keypadLayout != KeypadLayout.COMPACT_2_ROW,
                 showToolsStrip = showToolsStrip,
@@ -283,7 +308,9 @@ fun GameScreen(
 
             GameNumberPad(
                 gridSize = puzzle.variant.gridSize,
-                state = state,
+                board = state.board,
+                lockedDigit = state.lockedDigit,
+                isEraseMode = state.isEraseMode,
                 prefs = prefs,
                 onDigitTap = viewModel::onDigitKeyTap,
                 onDigitLongPress = viewModel::toggleDigitLock,
@@ -304,6 +331,7 @@ fun GameScreen(
 
     if (state.isCompleted && puzzle != null) {
         val replayFrames = remember(state.isCompleted) { viewModel.buildReplayFrames() }
+        val finalElapsed by viewModel.elapsedSeconds.collectAsStateWithLifecycle()
         if (showReplayDialog) {
             SolveReplayDialog(
                 puzzle = puzzle,
@@ -313,7 +341,7 @@ fun GameScreen(
         } else {
             VictoryDialog(
                 puzzle = puzzle,
-                elapsedSeconds = state.elapsedSeconds,
+                elapsedSeconds = finalElapsed,
                 mistakes = state.mistakes,
                 hintsUsed = state.hintsUsed,
                 challengeTarget = state.challengeTarget,
@@ -331,9 +359,15 @@ fun GameScreen(
     if (state.isGameOver) {
         GameOverDialog(
             onContinueUnlimited = viewModel::continueUnlimitedAfterGameOver,
-            onRestart = viewModel::restartCurrentPuzzle
+            onRestart = { struckCombos = emptyMap(); viewModel.restartCurrentPuzzle() }
         )
     }
+}
+
+@Composable
+private fun GameTimerText(elapsedFlow: StateFlow<Long>) {
+    val elapsed by elapsedFlow.collectAsStateWithLifecycle()
+    Text(formatTime(elapsed), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

@@ -16,7 +16,6 @@ object LogicalCoachEngine {
     ): CoachHint? {
         val n = variant.gridSize
 
-        // 0. Check if any user-placed digit contradicts the solution
         for (i in board.indices) {
             if (board[i] != 0 && board[i] != solution[i]) {
                 val cellLabel = BoardGeometry.formatCellLabel(i, n)
@@ -46,11 +45,14 @@ object LogicalCoachEngine {
             findKillerCageSingle(board, cages, n)?.let { return it }
         }
         findNakedSingle(candidates, n)?.let { return it }
-        findHiddenSingle(candidates, variant, cages)?.let { return it }
+        findHiddenSingle(candidates, variant)?.let { return it }
+        if (variant == SudokuVariant.KILLER_9X9 && cages.isNotEmpty()) {
+            findKillerCageCombination(board, candidates, cages)?.let { return it }
+        }
         findPointingPair(candidates, variant)?.let { return it }
         findBoxLineReduction(candidates, variant)?.let { return it }
         findNakedPair(candidates, variant, cages)?.let { return it }
-        findHiddenPair(candidates, variant, cages)?.let { return it }
+        findHiddenPair(candidates, variant)?.let { return it }
         if (n == 9) {
             findXWing(candidates, n)?.let { return it }
             findXYWing(candidates, variant, cages)?.let { return it }
@@ -105,9 +107,9 @@ object LogicalCoachEngine {
         )
     }
 
-    private fun findHiddenSingle(candidates: Map<Int, Set<Int>>, variant: SudokuVariant, cages: List<KillerCage>): CoachHint? {
+    private fun findHiddenSingle(candidates: Map<Int, Set<Int>>, variant: SudokuVariant): CoachHint? {
         val n = variant.gridSize
-        for (unit in BoardGeometry.allUnits(variant, cages)) {
+        for (unit in BoardGeometry.allUnits(variant)) {
             for (d in 1..n) {
                 val spots = unit.cells.filter { candidates[it]?.contains(d) == true }
                 if (spots.size != 1) continue
@@ -123,6 +125,34 @@ object LogicalCoachEngine {
                     placementCell = target
                 )
             }
+        }
+        return null
+    }
+
+    private fun findKillerCageCombination(
+        board: IntArray,
+        candidates: Map<Int, Set<Int>>,
+        cages: List<KillerCage>
+    ): CoachHint? {
+        for (cage in cages) {
+            val empties = cage.cells.filter { board[it] == 0 }
+            if (empties.size < 2) continue
+            val placedDigits = cage.cells.mapNotNull { board[it].takeIf { d -> d != 0 } }.toSet()
+            val combos = QoLHelpers.killerCageCombinations(cage.sum, cage.cells.size, mustInclude = placedDigits)
+            if (combos.isEmpty()) continue
+            val allowedInEmpty = combos.flatten().toSet() - placedDigits
+            val elims = empties.mapNotNull { cell ->
+                (candidates[cell].orEmpty() - allowedInEmpty).takeIf { it.isNotEmpty() }?.let { cell to it }
+            }.toMap(LinkedHashMap())
+            if (elims.isEmpty()) continue
+            return CoachHint(
+                technique = CoachTechnique.KILLER_CAGE_COMBINATION,
+                step1Nudge = "Check valid digit combinations for the cage with sum ${cage.sum}.",
+                step2Explanation = "Valid combinations for sum ${cage.sum} allow only ${allowedInEmpty.sorted().joinToString(", ")} in its empty cells, eliminating other candidates.",
+                primaryCells = empties.toSet(),
+                secondaryCells = elims.keys,
+                eliminations = elims
+            )
         }
         return null
     }
@@ -194,7 +224,7 @@ object LogicalCoachEngine {
 
     private fun findNakedPair(candidates: Map<Int, Set<Int>>, variant: SudokuVariant, cages: List<KillerCage>): CoachHint? {
         val n = variant.gridSize
-        for (unit in BoardGeometry.allUnits(variant, cages)) {
+        for (unit in BoardGeometry.allUnits(variant, cages, includeCages = true)) {
             val pairCells = unit.cells.filter { candidates[it]?.size == 2 }
             for (i in pairCells.indices) {
                 for (j in i + 1 until pairCells.size) {
@@ -224,9 +254,9 @@ object LogicalCoachEngine {
         return null
     }
 
-    private fun findHiddenPair(candidates: Map<Int, Set<Int>>, variant: SudokuVariant, cages: List<KillerCage>): CoachHint? {
+    private fun findHiddenPair(candidates: Map<Int, Set<Int>>, variant: SudokuVariant): CoachHint? {
         val n = variant.gridSize
-        for (unit in BoardGeometry.allUnits(variant, cages)) {
+        for (unit in BoardGeometry.allUnits(variant)) {
             val digitSpots = (1..n).associateWith { d -> unit.cells.filter { candidates[it]?.contains(d) == true } }
                 .filterValues { it.size == 2 }
             val digits = digitSpots.keys.toList()

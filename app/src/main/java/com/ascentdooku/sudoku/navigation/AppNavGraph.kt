@@ -12,7 +12,6 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +19,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -53,10 +53,10 @@ fun AppNavGraph(
     val scope = rememberCoroutineScope()
     val gameViewModel: GameViewModel = viewModel(factory = GameViewModel.Factory(repository, prefsRepo))
 
-    val savedGames by repository.observeSavedGames().collectAsState(initial = emptyList())
-    val allRecords by repository.observeAllRecords().collectAsState(initial = emptyList())
-    val completedDailyList by repository.observeCompletedDailyDates().collectAsState(initial = emptyList())
-    val drillProgress by repository.observeDrillProgress().collectAsState(initial = emptyList())
+    val savedGames by repository.observeSavedGames().collectAsStateWithLifecycle(initialValue = emptyList())
+    val allRecords by repository.observeAllRecords().collectAsStateWithLifecycle(initialValue = emptyList())
+    val completedDailyList by repository.observeCompletedDailyDates().collectAsStateWithLifecycle(initialValue = emptyList())
+    val drillProgress by repository.observeDrillProgress().collectAsStateWithLifecycle(initialValue = emptyList())
 
     val completedDailyDates = remember(completedDailyList) { completedDailyList.toSet() }
     val completedDrillIds = remember(drillProgress) { drillProgress.map { it.guideId }.toSet() }
@@ -68,7 +68,7 @@ fun AppNavGraph(
 
     fun launchGame(start: () -> Unit) {
         start()
-        navController.navigate("game")
+        navController.navigate("game") { launchSingleTop = true }
     }
 
     fun navigateTopTab(tab: TopTab, restore: Boolean = true) {
@@ -132,6 +132,7 @@ fun AppNavGraph(
                 GuidebookScreen(
                     completedDrillIds = completedDrillIds,
                     initialGuideId = pendingGuideId,
+                    onConsumeInitialGuide = { pendingGuideId = null },
                     onDrillCompleted = { guideId, attempts ->
                         scope.launch { repository.markDrillCompleted(guideId, attempts) }
                     }

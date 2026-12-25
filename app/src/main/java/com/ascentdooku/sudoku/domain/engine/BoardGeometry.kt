@@ -44,7 +44,11 @@ object BoardGeometry {
 
     data class NamedUnit(val name: String, val cells: List<Int>)
 
-    fun allUnits(variant: SudokuVariant, cages: List<KillerCage> = emptyList()): List<NamedUnit> = buildList {
+    fun allUnits(
+        variant: SudokuVariant,
+        cages: List<KillerCage> = emptyList(),
+        includeCages: Boolean = false
+    ): List<NamedUnit> = buildList {
         val n = variant.gridSize
         for (r in 0 until n) add(NamedUnit("Row ${r + 1}", rowCells(r, n)))
         for (c in 0 until n) add(NamedUnit("Column ${c + 1}", colCells(c, n)))
@@ -53,7 +57,7 @@ object BoardGeometry {
             add(NamedUnit("Main Diagonal", mainDiagonalCells(n)))
             add(NamedUnit("Anti-Diagonal", antiDiagonalCells(n)))
         }
-        if (variant == SudokuVariant.KILLER_9X9) {
+        if (includeCages && variant == SudokuVariant.KILLER_9X9) {
             cages.forEach { add(NamedUnit("Cage (sum ${it.sum})", it.cells)) }
         }
     }

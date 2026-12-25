@@ -67,6 +67,8 @@ val CellHighlightPalette: List<Color> = listOf(
 /** Distinct geometric markers paired 1:1 with [CellHighlightPalette] for colorblind accessibility. */
 val CellHighlightSymbols: List<String> = listOf("●", "▲", "■", "◆", "★")
 
+private val CageDashPathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
+
 private fun offsetToCell(offset: Offset, size: IntSize, n: Int): Int {
     val c = (offset.x / (size.width.toFloat() / n)).toInt().coerceIn(0, n - 1)
     val r = (offset.y / (size.height.toFloat() / n)).toInt().coerceIn(0, n - 1)
@@ -121,7 +123,8 @@ fun SudokuBoard(
         if (selectedCell != null && showPeerHighlight) BoardGeometry.peersOf(selectedCell, variant, cages) else emptySet()
     }
 
-    val crossHatchedCells = remember(highlightedDigit, board.contentHashCode(), variant, cages, showCrossHatching) {
+    val crossHatchBoardKey = if (showCrossHatching && highlightedDigit != null) board.contentHashCode() else 0
+    val crossHatchedCells = remember(highlightedDigit, crossHatchBoardKey, variant, cages, showCrossHatching) {
         if (!showCrossHatching || highlightedDigit == null) emptySet()
         else buildSet {
             for (i in board.indices) {
@@ -136,7 +139,8 @@ fun SudokuBoard(
         }
     }
 
-    val anchorLabels = remember(cages, board.contentHashCode(), showKillerRemaining) {
+    val cageBoardKey = if (cages.isNotEmpty()) board.contentHashCode() else 0
+    val anchorLabels = remember(cages, cageBoardKey, showKillerRemaining) {
         cages.associate { cage ->
             val placedSum = cage.cells.sumOf { board.getOrElse(it) { 0 } }
             val hasPlaced = cage.cells.any { board.getOrElse(it) { 0 } != 0 }
@@ -170,7 +174,6 @@ fun SudokuBoard(
         val noteFontSize = (cellSizeDp.value * (if (n == 6) BoardErgonomicsConfig.noteRatio6x6 else BoardErgonomicsConfig.noteRatio9x9) * fontScale.multiplier).sp
         val tightTextStyle = remember { TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)) }
 
-        // 1. Cell Grid Layer
         Column(modifier = Modifier.fillMaxSize()) {
             for (r in 0 until n) {
                 Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
@@ -206,68 +209,28 @@ fun SudokuBoard(
                             else -> colors.boardSurface
                         }
 
-                        val animatedBg by animateColorAsState(
-                            targetValue = targetBg,
-                            animationSpec = tween(durationMillis = if (isPulsing) 220 else 140),
-                            label = "cell_bg_$idx"
+                        SudokuCell(
+                            idx = idx,
+                            value = value,
+                            isGiven = isGiven,
+                            isConflict = isConflict,
+                            isPulsing = isPulsing,
+                            targetBg = targetBg,
+                            cellNotes = cellNotes,
+                            cageLabel = anchorLabels[idx],
+                            colorblindSymbol = if (showColorblindMarkers && colorIdx != null) CellHighlightSymbols[colorIdx - 1] else null,
+                            gridSize = n,
+                            highlightedDigit = if (candidateDigitFilter) highlightedDigit else null,
+                            digitFontSize = digitFontSize,
+                            noteFontSize = noteFontSize,
+                            tightTextStyle = tightTextStyle,
+                            modifier = Modifier.weight(1f).fillMaxSize()
                         )
-
-                        Box(
-                            modifier = Modifier.weight(1f).fillMaxSize().background(animatedBg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            anchorLabels[idx]?.let { cageLabel ->
-                                Text(
-                                    text = cageLabel,
-                                    fontSize = 8.sp,
-                                    lineHeight = 9.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.cageLabel,
-                                    style = tightTextStyle,
-                                    modifier = Modifier.align(Alignment.TopStart).padding(start = 3.dp, top = 2.dp)
-                                )
-                            }
-
-                            if (showColorblindMarkers && colorIdx != null) {
-                                Text(
-                                    text = CellHighlightSymbols[colorIdx - 1],
-                                    fontSize = 7.sp,
-                                    lineHeight = 8.sp,
-                                    color = colors.givenText.copy(alpha = 0.75f),
-                                    style = tightTextStyle,
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 2.dp, top = 1.dp)
-                                )
-                            }
-
-                            if (value != 0) {
-                                Text(
-                                    text = value.toString(),
-                                    fontSize = digitFontSize,
-                                    fontWeight = if (isGiven) FontWeight.Bold else FontWeight.SemiBold,
-                                    color = when {
-                                        isConflict && !isGiven -> colors.conflictText
-                                        isGiven -> colors.givenText
-                                        else -> colors.userText
-                                    },
-                                    style = tightTextStyle,
-                                    textAlign = TextAlign.Center
-                                )
-                            } else if (!cellNotes.isNullOrEmpty()) {
-                                NotesSubGrid(
-                                    gridSize = n,
-                                    notes = cellNotes,
-                                    highlightedDigit = if (candidateDigitFilter) highlightedDigit else null,
-                                    noteFontSize = noteFontSize,
-                                    textStyle = tightTextStyle
-                                )
-                            }
-                        }
                     }
                 }
             }
         }
 
-        // 2. Grid Lines, Killer Cages, Multi-Selection Rings, and Coach Highlight Overlay
         Canvas(modifier = Modifier.fillMaxSize()) {
             val cellW = size.width / n
             val cellH = size.height / n
@@ -278,10 +241,9 @@ fun SudokuBoard(
 
             if (variant == SudokuVariant.KILLER_9X9 && cages.isNotEmpty()) {
                 val inset = 3.5.dp.toPx()
-                val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
                 val cageStroke = 1.1.dp.toPx()
                 fun drawEdge(start: Offset, end: Offset) =
-                    drawLine(colors.cageBorder, start, end, strokeWidth = cageStroke, pathEffect = dash)
+                    drawLine(colors.cageBorder, start, end, strokeWidth = cageStroke, pathEffect = CageDashPathEffect)
 
                 for (r in 0 until n) {
                     for (c in 0 until n) {
@@ -333,6 +295,83 @@ fun SudokuBoard(
             if (coachHint != null) {
                 drawCellRings(coachHint.primaryCells, n, cellW, cellH, colors.coachPrimaryBorder, 2.5.dp.toPx())
             }
+        }
+    }
+}
+
+@Composable
+private fun SudokuCell(
+    idx: Int,
+    value: Int,
+    isGiven: Boolean,
+    isConflict: Boolean,
+    isPulsing: Boolean,
+    targetBg: Color,
+    cellNotes: Set<Int>?,
+    cageLabel: String?,
+    colorblindSymbol: String?,
+    gridSize: Int,
+    highlightedDigit: Int?,
+    digitFontSize: TextUnit,
+    noteFontSize: TextUnit,
+    tightTextStyle: TextStyle,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalBoardColors.current
+    val animatedBg by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = tween(durationMillis = if (isPulsing) 220 else 140),
+        label = "cell_bg_$idx"
+    )
+
+    Box(
+        modifier = modifier.background(animatedBg),
+        contentAlignment = Alignment.Center
+    ) {
+        if (cageLabel != null) {
+            Text(
+                text = cageLabel,
+                fontSize = 8.sp,
+                lineHeight = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.cageLabel,
+                style = tightTextStyle,
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 3.dp, top = 2.dp)
+            )
+        }
+
+        if (colorblindSymbol != null) {
+            Text(
+                text = colorblindSymbol,
+                fontSize = 7.sp,
+                lineHeight = 8.sp,
+                color = colors.givenText.copy(alpha = 0.75f),
+                style = tightTextStyle,
+                modifier = Modifier.align(Alignment.TopEnd).padding(end = 2.dp, top = 1.dp)
+            )
+        }
+
+        if (value != 0) {
+            Text(
+                text = value.toString(),
+                fontSize = digitFontSize,
+                fontWeight = if (isGiven) FontWeight.Bold else FontWeight.SemiBold,
+                color = when {
+                    isConflict && !isGiven -> colors.conflictText
+                    isGiven -> colors.givenText
+                    else -> colors.userText
+                },
+                style = tightTextStyle,
+                textAlign = TextAlign.Center
+            )
+        } else if (!cellNotes.isNullOrEmpty()) {
+            NotesSubGrid(
+                gridSize = gridSize,
+                notes = cellNotes,
+                highlightedDigit = highlightedDigit,
+                noteFontSize = noteFontSize,
+                textStyle = tightTextStyle
+            )
         }
     }
 }

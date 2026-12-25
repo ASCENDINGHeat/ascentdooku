@@ -12,7 +12,8 @@ object SudokuGenerator {
         variant: SudokuVariant,
         difficulty: Difficulty,
         seed: Long = System.nanoTime(),
-        dailyDate: String? = null
+        dailyDate: String? = null,
+        checkCancelled: () -> Unit = {}
     ): SudokuPuzzle {
         val effectiveDifficulty = if (difficulty in variant.supportedDifficulties) {
             difficulty
@@ -26,7 +27,7 @@ object SudokuGenerator {
         } else {
             emptyList()
         }
-        val givens = carveClues(solution, variant, effectiveDifficulty, cages, random)
+        val givens = carveClues(solution, variant, effectiveDifficulty, cages, random, checkCancelled)
         val id = dailyDate?.let { "daily_$it" } ?: "${variant.name}_${effectiveDifficulty.name}_$seed"
         return SudokuPuzzle(
             id = id,
@@ -43,7 +44,7 @@ object SudokuGenerator {
      * Generates a deterministic Daily Puzzle for an ISO date string like "2026-12-20".
      * Rotates through variants and difficulties gracefully by day of week.
      */
-    fun generateDaily(isoDate: String): SudokuPuzzle {
+    fun generateDaily(isoDate: String, checkCancelled: () -> Unit = {}): SudokuPuzzle {
         val seed = isoDate.fold(0x517CC1B727220A95L) { acc, ch ->
             (acc * 31L) xor (ch.code.toLong() shl 7) xor (acc ushr 13)
         }
@@ -57,7 +58,7 @@ object SudokuGenerator {
             5 -> SudokuVariant.DIAGONAL_9X9 to Difficulty.HARD
             else -> SudokuVariant.CLASSIC_9X9 to Difficulty.EXPERT
         }
-        return generate(variant = variant, difficulty = difficulty, seed = seed, dailyDate = isoDate)
+        return generate(variant = variant, difficulty = difficulty, seed = seed, dailyDate = isoDate, checkCancelled = checkCancelled)
     }
 
     private fun generateSolvedBoard(variant: SudokuVariant, random: Random): IntArray {
@@ -163,7 +164,8 @@ object SudokuGenerator {
         variant: SudokuVariant,
         difficulty: Difficulty,
         cages: List<KillerCage>,
-        random: Random
+        random: Random,
+        checkCancelled: () -> Unit
     ): IntArray {
         val board = solution.copyOf()
         val targetClues = difficulty.targetClues(variant)
@@ -185,6 +187,7 @@ object SudokuGenerator {
 
         // Pass 1: symmetric removal
         for (i in candidates) {
+            checkCancelled()
             if (currentClues <= targetClues) break
             val sym = totalCells - 1 - i
             val indices = if (i == sym || currentClues - 2 < targetClues) listOf(i) else listOf(i, sym)
@@ -203,6 +206,7 @@ object SudokuGenerator {
         if (currentClues > targetClues) {
             val remaining = board.indices.filter { board[it] != 0 }.toMutableList().apply { shuffle(random) }
             for (idx in remaining) {
+                checkCancelled()
                 if (currentClues <= targetClues) break
                 val old = board[idx]
                 board[idx] = 0

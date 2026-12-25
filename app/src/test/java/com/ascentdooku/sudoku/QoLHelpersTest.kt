@@ -64,7 +64,6 @@ class QoLHelpersTest {
 
     @Test
     fun killerCageCombinationsAreExact() {
-        // Sum 3 in 2 cells -> only [1, 2]
         assertEquals(listOf(listOf(1, 2)), QoLHelpers.killerCageCombinations(targetSum = 3, cellCount = 2))
 
         // Sum 10 in 2 cells -> [1,9], [2,8], [3,7], [4,6]
@@ -72,7 +71,6 @@ class QoLHelpersTest {
         assertEquals(4, tenIn2.size)
         assertTrue(tenIn2.all { it.sum() == 10 && it.toSet().size == 2 })
 
-        // With mustInclude = {2} -> only [2, 8]
         assertEquals(
             listOf(listOf(2, 8)),
             QoLHelpers.killerCageCombinations(targetSum = 10, cellCount = 2, mustInclude = setOf(2))
@@ -88,6 +86,28 @@ class QoLHelpersTest {
         val houses = QoLHelpers.findCompletedHouses(puzzle.solution, SudokuVariant.MINI_6X6, emptyList())
         // 6 rows + 6 cols + 6 boxes = 18 completed houses
         assertEquals(18, houses.size)
+
+        val diag = SudokuGenerator.generate(SudokuVariant.DIAGONAL_9X9, Difficulty.EASY, seed = 11L)
+        assertEquals(29, QoLHelpers.findCompletedHouses(diag.solution, SudokuVariant.DIAGONAL_9X9, emptyList()).size)
+
+        val killer = SudokuGenerator.generate(SudokuVariant.KILLER_9X9, Difficulty.EASY, seed = 13L)
+        assertEquals(27 + killer.cages.size, QoLHelpers.findCompletedHouses(killer.solution, SudokuVariant.KILLER_9X9, killer.cages).size)
+    }
+
+    @Test
+    fun hardenedParsersAndClueMinimumsRejectInvalidInputs() {
+        assertNull(QoLHelpers.parseBoardString("0".repeat(5000), SudokuVariant.CLASSIC_9X9))
+        assertNull(QoLHelpers.parseChallengeText("ASCENT|" + "|".repeat(5000)))
+        val validMiniGivens = "0".repeat(36)
+        assertNull(QoLHelpers.parseChallengeText("ASCENT|KILLER_9X9|${"0".repeat(81)}|10|0"))
+        assertNull(QoLHelpers.parseChallengeText("ASCENT|MINI_6X6|$validMiniGivens|9999999|0"))
+        assertNull(QoLHelpers.parseChallengeText("ASCENT|MINI_6X6|$validMiniGivens|100|1000"))
+
+        val sparseDiag = IntArray(81).apply { for (i in 0 until 11) this[i] = (i % 9) + 1 }
+        assertTrue(QoLHelpers.validateCustomPuzzle(sparseDiag, SudokuVariant.DIAGONAL_9X9) is CustomPuzzleValidation.Invalid)
+
+        val sparseMini = IntArray(36).apply { for (i in 0 until 7) this[i] = (i % 6) + 1 }
+        assertTrue(QoLHelpers.validateCustomPuzzle(sparseMini, SudokuVariant.MINI_6X6) is CustomPuzzleValidation.Invalid)
     }
 
     @Test

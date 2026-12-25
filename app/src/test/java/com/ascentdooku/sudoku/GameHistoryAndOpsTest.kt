@@ -133,4 +133,38 @@ class GameHistoryAndOpsTest {
         val grade = QoLHelpers.gradeCustomPuzzle(puzzle.givens, puzzle.solution, puzzle.variant)
         assertTrue(grade.estimatedDifficulty in SudokuVariant.MINI_6X6.supportedDifficulties)
     }
+
+    @Test
+    fun toggleCellColorFillSinglesAndApplyEliminationsWork() {
+        val colored = BoardMutationOps.toggleCellColor(emptyMap(), setOf(1, 2), 3)
+        assertEquals(mapOf(1 to 3, 2 to 3), colored)
+        val cleared = BoardMutationOps.toggleCellColor(colored!!, setOf(1, 2), 3)
+        assertEquals(emptyMap<Int, Int>(), cleared)
+
+        val puzzle = SudokuGenerator.generate(SudokuVariant.MINI_6X6, Difficulty.EASY, seed = 21L)
+        val almostSolved = puzzle.solution.copyOf()
+        val lastCell = 35
+        almostSolved[lastCell] = 0
+        val singleRes = BoardMutationOps.fillNakedSingles(almostSolved, emptyMap(), puzzle, autoRemoveNotes = true)
+        assertNotNull(singleRes)
+        assertEquals(1, singleRes!!.placedCount)
+        assertEquals(puzzle.solution[lastCell], singleRes.board[lastCell])
+
+        val bootstrapped = BoardMutationOps.applyCandidateEliminations(
+            board = almostSolved,
+            notes = emptyMap(),
+            eliminations = mapOf(lastCell to setOf(puzzle.solution[lastCell])),
+            puzzle = puzzle
+        )
+        assertFalse(bootstrapped.containsKey(lastCell))
+
+        val initialNotes = mapOf(lastCell to setOf(1, 2, 3))
+        val trimmed = BoardMutationOps.applyCandidateEliminations(
+            board = almostSolved,
+            notes = initialNotes,
+            eliminations = mapOf(lastCell to setOf(2)),
+            puzzle = puzzle
+        )
+        assertEquals(setOf(1, 3), trimmed[lastCell])
+    }
 }

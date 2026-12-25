@@ -46,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,7 +64,11 @@ import com.ascentdooku.sudoku.ui.components.CellHighlightSymbols
 
 @Composable
 internal fun GamePrimaryToolbar(
-    state: GameUiState,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    isEraseMode: Boolean,
+    isNotesMode: Boolean,
+    hasCoachHint: Boolean,
     zenModeEnabled: Boolean,
     showEraseInToolbar: Boolean,
     showToolsStrip: Boolean,
@@ -78,25 +83,25 @@ internal fun GamePrimaryToolbar(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceEvenly
     ) {
-        ToolbarButton(Icons.AutoMirrored.Rounded.Undo, "Undo", enabled = state.canUndo, onClick = onUndo)
-        ToolbarButton(Icons.AutoMirrored.Rounded.Redo, "Redo", enabled = state.canRedo, onClick = onRedo)
+        ToolbarButton(Icons.AutoMirrored.Rounded.Undo, "Undo", enabled = canUndo, onClick = onUndo)
+        ToolbarButton(Icons.AutoMirrored.Rounded.Redo, "Redo", enabled = canRedo, onClick = onRedo)
         if (showEraseInToolbar) {
             ToolbarButton(
                 Icons.AutoMirrored.Rounded.Backspace,
                 "Erase",
-                active = state.isEraseMode,
+                active = isEraseMode,
                 onClick = onErase
             )
         }
         ToolbarButton(
             Icons.Rounded.Edit,
             "Notes",
-            active = state.isNotesMode,
+            active = isNotesMode,
             onClick = onToggleNotes
         )
         ToolbarButton(Icons.Rounded.Tune, "Tools", active = showToolsStrip, onClick = onToggleTools)
         if (!zenModeEnabled) {
-            ToolbarButton(Icons.Rounded.Lightbulb, "Coach", active = state.coachHint != null, onClick = onCoach)
+            ToolbarButton(Icons.Rounded.Lightbulb, "Coach", active = hasCoachHint, onClick = onCoach)
         }
     }
 }
@@ -210,7 +215,9 @@ private fun ToolChip(label: String, icon: ImageVector, onClick: () -> Unit) {
 @Composable
 internal fun GameNumberPad(
     gridSize: Int,
-    state: GameUiState,
+    board: IntArray,
+    lockedDigit: Int?,
+    isEraseMode: Boolean,
     prefs: UserPreferences,
     onDigitTap: (Int) -> Unit,
     onDigitLongPress: (Int) -> Unit,
@@ -218,14 +225,21 @@ internal fun GameNumberPad(
 ) {
     val haptics = LocalHapticFeedback.current
     val isCompact2Row = prefs.keypadLayout == KeypadLayout.COMPACT_2_ROW
-    val rows: List<List<Int>> = when (prefs.keypadLayout) {
-        KeypadLayout.COMPACT_2_ROW -> if (gridSize == 6) {
-            listOf(listOf(1, 2, 3, 4), listOf(5, 6, 0))
-        } else {
-            listOf(listOf(1, 2, 3, 4, 5), listOf(6, 7, 8, 9, 0))
+    val remainingByDigit = remember(board, gridSize) {
+        val counts = IntArray(gridSize + 1) { gridSize }
+        for (v in board) if (v in 1..gridSize) counts[v] = (counts[v] - 1).coerceAtLeast(0)
+        counts
+    }
+    val rows: List<List<Int>> = remember(prefs.keypadLayout, gridSize) {
+        when (prefs.keypadLayout) {
+            KeypadLayout.COMPACT_2_ROW -> if (gridSize == 6) {
+                listOf(listOf(1, 2, 3, 4), listOf(5, 6, 0))
+            } else {
+                listOf(listOf(1, 2, 3, 4, 5), listOf(6, 7, 8, 9, 0))
+            }
+            KeypadLayout.NUMPAD_3X3 -> (1..gridSize).chunked(3)
+            KeypadLayout.SINGLE_ROW -> listOf((1..gridSize).toList())
         }
-        KeypadLayout.NUMPAD_3X3 -> (1..gridSize).chunked(3)
-        KeypadLayout.SINGLE_ROW -> listOf((1..gridSize).toList())
     }
     val heightDp = when (prefs.keypadLayout) {
         KeypadLayout.COMPACT_2_ROW -> 52
@@ -247,7 +261,7 @@ internal fun GameNumberPad(
                 rowDigits.forEach { d ->
                     if (d == 0 && isCompact2Row) {
                         EraseKeyButton(
-                            active = state.isEraseMode,
+                            active = isEraseMode,
                             heightDp = heightDp,
                             modifier = Modifier.weight(if (gridSize == 6) 2f else 1f),
                             onClick = {
@@ -258,9 +272,8 @@ internal fun GameNumberPad(
                     } else {
                         DigitKeyButton(
                             digit = d,
-                            gridSize = gridSize,
-                            board = state.board,
-                            lockedDigit = state.lockedDigit,
+                            remaining = remainingByDigit.getOrElse(d) { 0 },
+                            lockedDigit = lockedDigit,
                             hideCompleted = prefs.hideCompletedDigits,
                             showRemaining = prefs.showRemainingCounts,
                             heightDp = heightDp,
@@ -321,8 +334,7 @@ private fun EraseKeyButton(
 @Composable
 private fun DigitKeyButton(
     digit: Int,
-    gridSize: Int,
-    board: IntArray,
+    remaining: Int,
     lockedDigit: Int?,
     hideCompleted: Boolean,
     showRemaining: Boolean,
@@ -331,7 +343,6 @@ private fun DigitKeyButton(
     onTap: () -> Unit,
     onLongPress: () -> Unit
 ) {
-    val remaining = (gridSize - board.count { it == digit }).coerceAtLeast(0)
     val isLocked = lockedDigit == digit
     val isHidden = hideCompleted && remaining == 0 && !isLocked
 
