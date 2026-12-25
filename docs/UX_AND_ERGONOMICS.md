@@ -49,7 +49,11 @@ Tunable parameters are centralized in `BoardErgonomicsConfig` ([SudokuBoard.kt](
 
 ## Accessibility & Themes
 
-- **Themes (`Theme.kt`)**: Paper & Ink (warm editorial default), Midnight Slate (dark blue-slate), Sepia Notebook (warm parchment), and Material You (Android 12+ dynamic wallpaper palette), paired with System / Light / Dark brightness modes.
+- **Visual Direction & Typography (`Theme.kt`)**: Warm Editorial Paper style (`FontFamily.Serif` display/headline headers paired with `FontFamily.SansSerif` UI controls and `fontFeatureSettings = "tnum"` tabular numerals on timers, stats, and digits; explicit `EditorialShapes` radius scale `6/8/12/16/20.dp`).
+- **Themes (`Theme.kt`)**: Paper & Ink (warm editorial light + dedicated warm charcoal/sage dark board), Midnight Slate (dark blue-slate), Sepia Notebook (warm parchment), and Material You (Android 12+ dynamic wallpaper palette with a matching dynamically derived board palette), paired with System / Light / Dark brightness modes. All 47 text/board color pairings are verified against WCAG AA (`>= 4.5:1`).
+- **Non-Color Conflict Marker**: Conflicting user-placed cells render a bottom-right triangular corner notch in addition to conflict coloring so errors never rely on hue alone.
+- **Reduced Motion**: `LocalReducedMotion` reads Android's `ANIMATOR_DURATION_SCALE` and disables board cell color transitions and tools-strip expansion animations when animations are turned off.
+- **Touch Targets & Semantics**: Interactive controls (toolbar buttons `>= 48.dp`, Tools color swatches `44.dp`, Coach dismiss `44.dp`, Custom Puzzle mini-keys `44.dp`) meet mobile touch-target minimums; Settings switches use unified `Modifier.toggleable(role = Role.Switch)` rows.
 - **Colorblind Markers**: Distinct geometric corner markers (`● ▲ ■ ◆ ★`) paired 1:1 with the 5 cell highlight swatches on both board cells and Tools palette buttons.
 - **High-Contrast Grid Lines**: Increases stroke widths (`1.4.dp` thin / `3.0.dp` thick) and line contrast for bright-sunlight or low-vision readability.
 - **Cross-Hatching**: Optional muted shading on cells seen by placed instances of the highlighted digit.

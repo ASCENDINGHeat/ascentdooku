@@ -84,9 +84,9 @@ object QoLHelpers {
         }
 
         val solutions = SudokuSolver.countSolutions(givens, variant, emptyList(), limit = 2, maxSteps = 200_000)
-        if (solutions < 0) return CustomPuzzleValidation.Invalid("Puzzle is too sparse to verify uniqueness — add more starting clues.")
+        if (solutions < 0) return CustomPuzzleValidation.Invalid("Puzzle is too sparse to verify uniqueness; add more starting clues.")
         if (solutions == 0) return CustomPuzzleValidation.Invalid("This puzzle has no valid solution.")
-        if (solutions > 1) return CustomPuzzleValidation.Invalid("This puzzle has multiple solutions — add more clues for a unique solution.")
+        if (solutions > 1) return CustomPuzzleValidation.Invalid("This puzzle has multiple solutions; add more clues for a unique solution.")
 
         val solved = SudokuSolver.solve(givens, variant, emptyList())
             ?: return CustomPuzzleValidation.Invalid("Could not solve this puzzle.")

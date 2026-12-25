@@ -244,23 +244,35 @@ fun CustomPuzzleDialog(
                         }
                     }
 
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (d in 1..n) {
-                            MiniKeyButton(
-                                label = d.toString(),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
-                                modifier = Modifier.weight(1f),
-                                onClick = { setCellDigit(d) }
-                            )
+                    val keyRows = if (n == 6) {
+                        listOf(listOf(1, 2, 3, 4), listOf(5, 6, 0))
+                    } else {
+                        listOf(listOf(1, 2, 3, 4, 5), listOf(6, 7, 8, 9, 0))
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        keyRows.forEach { rowKeys ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                rowKeys.forEach { k ->
+                                    if (k == 0) {
+                                        MiniKeyButton(
+                                            label = "×",
+                                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                                            border = null,
+                                            modifier = Modifier.weight(if (n == 6) 2f else 1f),
+                                            onClick = { setCellDigit(0) }
+                                        )
+                                    } else {
+                                        MiniKeyButton(
+                                            label = k.toString(),
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { setCellDigit(k) }
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        MiniKeyButton(
-                            label = "×",
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
-                            border = null,
-                            modifier = Modifier.weight(1f),
-                            onClick = { setCellDigit(0) }
-                        )
                     }
                 }
 
@@ -306,10 +318,10 @@ private fun MiniKeyButton(
         shape = RoundedCornerShape(8.dp),
         color = color,
         border = border,
-        modifier = modifier.height(34.dp).clickable(onClick = onClick)
+        modifier = modifier.height(44.dp).clickable(onClick = onClick)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Text(label, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text(label, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         }
     }
 }

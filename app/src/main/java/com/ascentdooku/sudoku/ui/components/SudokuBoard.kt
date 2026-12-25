@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -44,6 +45,7 @@ import com.ascentdooku.sudoku.domain.model.CoachHint
 import com.ascentdooku.sudoku.domain.model.KillerCage
 import com.ascentdooku.sudoku.domain.model.SudokuVariant
 import com.ascentdooku.sudoku.ui.theme.LocalBoardColors
+import com.ascentdooku.sudoku.ui.theme.LocalReducedMotion
 
 /** Tunable small-screen ergonomics parameters for the board and notes grid. */
 object BoardErgonomicsConfig {
@@ -172,7 +174,12 @@ fun SudokuBoard(
         val cellSizeDp = maxWidth / n
         val digitFontSize = (cellSizeDp.value * (if (n == 6) BoardErgonomicsConfig.digitRatio6x6 else BoardErgonomicsConfig.digitRatio9x9) * fontScale.multiplier).sp
         val noteFontSize = (cellSizeDp.value * (if (n == 6) BoardErgonomicsConfig.noteRatio6x6 else BoardErgonomicsConfig.noteRatio9x9) * fontScale.multiplier).sp
-        val tightTextStyle = remember { TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)) }
+        val tightTextStyle = remember {
+            TextStyle(
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                fontFeatureSettings = "tnum"
+            )
+        }
 
         Column(modifier = Modifier.fillMaxSize()) {
             for (r in 0 until n) {
@@ -318,9 +325,10 @@ private fun SudokuCell(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalBoardColors.current
+    val reducedMotion = LocalReducedMotion.current
     val animatedBg by animateColorAsState(
         targetValue = targetBg,
-        animationSpec = tween(durationMillis = if (isPulsing) 220 else 140),
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else if (isPulsing) 220 else 140),
         label = "cell_bg_$idx"
     )
 
@@ -328,6 +336,18 @@ private fun SudokuCell(
         modifier = modifier.background(animatedBg),
         contentAlignment = Alignment.Center
     ) {
+        if (isConflict && !isGiven) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val notch = 6.dp.toPx()
+                val path = Path().apply {
+                    moveTo(size.width, size.height - notch)
+                    lineTo(size.width, size.height)
+                    lineTo(size.width - notch, size.height)
+                    close()
+                }
+                drawPath(path = path, color = colors.conflictText)
+            }
+        }
         if (cageLabel != null) {
             Text(
                 text = cageLabel,

@@ -670,7 +670,7 @@ class GameViewModel(
         }.toSet()
         checkJob?.cancel()
         if (wrong.isEmpty()) {
-            _uiState.update { it.copy(checkedWrongCells = emptySet(), statusBanner = "Board looks good — no wrong digits!") }
+            _uiState.update { it.copy(checkedWrongCells = emptySet(), statusBanner = "Board looks good, no wrong digits!") }
             return
         }
         _uiState.update {

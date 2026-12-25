@@ -83,8 +83,8 @@ internal fun SmartCoachCard(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSecondaryContainer
                 )
-                IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp))
+                IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Dismiss coach hint", modifier = Modifier.size(18.dp))
                 }
             }
             Text(
@@ -219,7 +219,7 @@ internal fun VictoryDialog(
                 }
                 if (mistakes == 0) {
                     Text(
-                        text = "Flawless victory — zero mistakes!",
+                        text = "Flawless victory: zero mistakes!",
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold
                     )

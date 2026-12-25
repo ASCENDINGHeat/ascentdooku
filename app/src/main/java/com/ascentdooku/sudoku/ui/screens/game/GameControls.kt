@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,7 +41,6 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,6 +52,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,6 +63,7 @@ import com.ascentdooku.sudoku.data.preferences.UserPreferences
 import com.ascentdooku.sudoku.domain.model.SudokuVariant
 import com.ascentdooku.sudoku.ui.components.CellHighlightPalette
 import com.ascentdooku.sudoku.ui.components.CellHighlightSymbols
+import com.ascentdooku.sudoku.ui.theme.LocalReducedMotion
 
 @Composable
 internal fun GamePrimaryToolbar(
@@ -123,63 +126,74 @@ internal fun GameToolsStrip(
     onRestoreCheckpoint: () -> Unit,
     onOpenKillerCombos: () -> Unit
 ) {
-    AnimatedVisibility(visible = visible) {
+    val reducedMotion = LocalReducedMotion.current
+    val content: @Composable () -> Unit = {
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
             modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Palette,
-                        contentDescription = "Cell Color",
-                        modifier = Modifier.size(16.dp),
+                        contentDescription = null,
+                        modifier = Modifier.padding(end = 4.dp).size(16.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     CellHighlightPalette.forEachIndexed { i, swatch ->
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
+                                .size(44.dp)
                                 .clip(CircleShape)
-                                .background(swatch)
-                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), CircleShape)
-                                .clickable { onApplyColor(i + 1) },
+                                .clickable(role = Role.Button) { onApplyColor(i + 1) }
+                                .semantics { contentDescription = "Highlight color ${i + 1}" },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (showColorblindMarkers) {
-                                Text(
-                                    text = CellHighlightSymbols[i],
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (showColorblindMarkers) {
+                                    Text(
+                                        text = CellHighlightSymbols[i],
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                                    )
+                                }
                             }
                         }
                     }
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                        modifier = Modifier.size(24.dp).clickable { onApplyColor(0) }
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button) { onApplyColor(0) }
+                            .semantics { contentDescription = "Clear cell color" },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear color", modifier = Modifier.size(14.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(14.dp))
+                            }
                         }
                     }
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = "Drag to multi-select",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
                 }
 
                 Row(
@@ -200,6 +214,11 @@ internal fun GameToolsStrip(
                 }
             }
         }
+    }
+    if (reducedMotion) {
+        if (visible) content()
+    } else {
+        AnimatedVisibility(visible = visible) { content() }
     }
 }
 
@@ -394,20 +413,26 @@ private fun ToolbarButton(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.padding(horizontal = 2.dp)
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(10.dp),
             color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-            modifier = Modifier.size(42.dp)
+            modifier = Modifier.size(36.dp)
         ) {
-            IconButton(onClick = onClick, enabled = enabled) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
-                    contentDescription = label,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
                     tint = when {
                         !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
-                        active -> MaterialTheme.colorScheme.primary
+                        active -> MaterialTheme.colorScheme.onPrimaryContainer
                         else -> MaterialTheme.colorScheme.onSurface
                     }
                 )
@@ -417,7 +442,11 @@ private fun ToolbarButton(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = when {
+                !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                active -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
             maxLines = 1,
             softWrap = false
         )

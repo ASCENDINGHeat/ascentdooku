@@ -416,7 +416,7 @@ private fun PracticeDrillView(
                                         feedback = drill.successExplanation
                                         onCompleted(attempts)
                                     }
-                                    sel != drill.targetCell -> feedback = "Not quite — double-check which cell the pattern targets."
+                                    sel != drill.targetCell -> feedback = "Not quite: double-check which cell the pattern targets."
                                     else -> feedback = "Right cell! Try a different digit."
                                 }
                             }

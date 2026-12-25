@@ -21,7 +21,7 @@ object LogicalCoachEngine {
                 val cellLabel = BoardGeometry.formatCellLabel(i, n)
                 return CoachHint(
                     technique = CoachTechnique.FIX_MISTAKE,
-                    step1Nudge = "Check $cellLabel — there's a misplaced digit on the board.",
+                    step1Nudge = "Check $cellLabel: there's a misplaced digit on the board.",
                     step2Explanation = "The digit ${board[i]} in $cellLabel doesn't match the unique solution. Clear it (or replace it with ${solution[i]}) before continuing.",
                     primaryCells = setOf(i),
                     targetDigit = solution[i],
@@ -63,7 +63,7 @@ object LogicalCoachEngine {
         val label = BoardGeometry.formatCellLabel(bestCell, n)
         return CoachHint(
             technique = CoachTechnique.GUIDED_REVEAL,
-            step1Nudge = "Focus on $label — it is one of the most constrained cells on the board.",
+            step1Nudge = "Focus on $label: it is one of the most constrained cells on the board.",
             step2Explanation = "This position requires a deeper forcing chain. Placing $digit in $label unlocks the next wave of logical deductions.",
             primaryCells = setOf(bestCell),
             targetDigit = digit,
@@ -82,7 +82,7 @@ object LogicalCoachEngine {
             val label = BoardGeometry.formatCellLabel(target, n)
             return CoachHint(
                 technique = CoachTechnique.KILLER_CAGE_SINGLE,
-                step1Nudge = "Look at the cage with target sum ${cage.sum} — only one cell is left empty.",
+                step1Nudge = "Look at the cage with target sum ${cage.sum}: only one cell is left empty.",
                 step2Explanation = "The filled cells in this cage sum to $currentSum. To reach ${cage.sum}, $label must be $digit.",
                 primaryCells = setOf(target),
                 secondaryCells = cage.cells.toSet() - target,
@@ -99,7 +99,7 @@ object LogicalCoachEngine {
         val label = BoardGeometry.formatCellLabel(cell, n)
         return CoachHint(
             technique = CoachTechnique.NAKED_SINGLE,
-            step1Nudge = "Inspect $label — every digit except one is already blocked by its peers.",
+            step1Nudge = "Inspect $label: every digit except one is already blocked by its peers.",
             step2Explanation = "$label is a Naked Single: all other digits appear in its row, column, box, or variant constraints, leaving only $digit.",
             primaryCells = setOf(cell),
             targetDigit = digit,
@@ -176,7 +176,7 @@ object LogicalCoachEngine {
                     val axisCap = if (isRow) "Row" else "Column"
                     return CoachHint(
                         technique = CoachTechnique.POINTING_PAIR,
-                        step1Nudge = "Look at digit $d inside Box ${box + 1} — its candidates are locked onto a single $axis.",
+                        step1Nudge = "Look at digit $d inside Box ${box + 1}: its candidates are locked onto a single $axis.",
                         step2Explanation = "In Box ${box + 1}, digit $d can only appear in $axisCap ${lineIdx + 1}. Eliminate $d from the rest of $axisCap ${lineIdx + 1}.",
                         primaryCells = spots.toSet(),
                         secondaryCells = elims.toSet(),
@@ -209,7 +209,7 @@ object LogicalCoachEngine {
                     if (elims.isEmpty()) continue
                     return CoachHint(
                         technique = CoachTechnique.BOX_LINE_REDUCTION,
-                        step1Nudge = "Check $axisCap ${lineIdx + 1} for digit $d — all of its spots fall inside Box ${b + 1}.",
+                        step1Nudge = "Check $axisCap ${lineIdx + 1} for digit $d: all of its spots fall inside Box ${b + 1}.",
                         step2Explanation = "Because $axisCap ${lineIdx + 1} must place $d inside Box ${b + 1}, remove $d from all other cells in Box ${b + 1}.",
                         primaryCells = spots.toSet(),
                         secondaryCells = elims.toSet(),

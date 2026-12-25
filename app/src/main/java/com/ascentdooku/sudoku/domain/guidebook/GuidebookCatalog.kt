@@ -70,7 +70,7 @@ object GuidebookCatalog {
                     DiagramCell(value = 2), DiagramCell(notes = setOf(5), isHighlighted = true), DiagramCell(value = 8),
                     DiagramCell(value = 3), DiagramCell(value = 6), DiagramCell(value = 9)
                 ),
-                caption = "Center cell can only be 5 — all other digits 1–9 already occupy the box."
+                caption = "Center cell can only be 5: all other digits 1–9 already occupy the box."
             ),
             drill = PracticeDrill(
                 gridSize = 6,
@@ -87,7 +87,7 @@ object GuidebookCatalog {
                 highlightCells = setOf(8),
                 targetCell = 8,
                 targetDigit = 6,
-                successExplanation = "Row 2 already has 1, 2, 3, 4, 5 — so R2C3 must be 6!"
+                successExplanation = "Row 2 already has 1, 2, 3, 4, 5, so R2C3 must be 6!"
             )
         ),
         StrategyGuide(
@@ -176,14 +176,14 @@ object GuidebookCatalog {
                 highlightCells = setOf(0, 2, 3),
                 targetCell = 3,
                 targetDigit = 4,
-                successExplanation = "Removing {1, 3} from R1C4 leaves only 4 — Naked Pair in action!"
+                successExplanation = "Removing {1, 3} from R1C4 leaves only 4: Naked Pair in action!"
             )
         ),
         StrategyGuide(
             id = "hidden_pair",
             title = "Hidden Pair",
             tier = StrategyTier.INTERMEDIATE,
-            summary = "Two digits in a unit only appear as candidates in the same two cells — so all other candidates in those two cells can be erased.",
+            summary = "Two digits in a unit only appear as candidates in the same two cells, so all other candidates in those two cells can be erased.",
             howToSpot = listOf(
                 "Track where each missing digit can go in a unit.",
                 "If digits 6 and 9 only appear in R3C2 and R3C8, no other digit can live in those two cells.",
@@ -275,7 +275,7 @@ object GuidebookCatalog {
             summary = "When a digit has exactly 2 candidate spots in two different rows, and they align in the exact same two columns, forming a rectangle.",
             howToSpot = listOf(
                 "Highlight one digit at a time across the whole 9×9 grid.",
-                "Find two rows where that digit appears in only 2 columns — and both rows share the same 2 columns.",
+                "Find two rows where that digit appears in only 2 columns, and both rows share the same 2 columns.",
                 "The digit must occupy opposite corners of the rectangle, so eliminate it from all other cells in those two columns."
             ),
             diagram = MiniDiagram(
@@ -322,7 +322,7 @@ object GuidebookCatalog {
             howToSpot = listOf(
                 "Look for a bi-value Pivot cell {X,Y} that shares a unit with two other bi-value cells.",
                 "One pincer has {X,Z} and the other has {Y,Z} (same Z, different X/Y).",
-                "Whether the Pivot is X or Y, one of the pincers MUST be Z — so eliminate Z from all cells visible to both pincers."
+                "Whether the Pivot is X or Y, one of the pincers MUST be Z, so eliminate Z from all cells visible to both pincers."
             ),
             diagram = MiniDiagram(
                 rows = 2,
@@ -365,11 +365,11 @@ object GuidebookCatalog {
             id = "diagonal_mastery",
             title = "Diagonal X Intersections",
             tier = StrategyTier.VARIANTS,
-            summary = "In Diagonal (X-Sudoku), the two main diagonals act as two extra 9-cell houses — and the center cell R5C5 belongs to both!",
+            summary = "In Diagonal (X-Sudoku), the two main diagonals act as two extra 9-cell houses, and the center cell R5C5 belongs to both!",
             howToSpot = listOf(
                 "Treat the center cell (R5C5) as the most powerful hub: it sees 32 peers instead of 20.",
                 "Any digit placed in Box 5 off the diagonals forces that digit onto the diagonals in corner boxes.",
-                "Check Hidden Singles along both diagonals early — they often break open stalled boards."
+                "Check Hidden Singles along both diagonals early; they often break open stalled boards."
             ),
             diagram = MiniDiagram(
                 rows = 3,
@@ -379,7 +379,7 @@ object GuidebookCatalog {
                     DiagramCell(value = 0), DiagramCell(notes = setOf(4), isHighlighted = true), DiagramCell(value = 0),
                     DiagramCell(notes = setOf(4), isHighlighted = true), DiagramCell(value = 0), DiagramCell(value = 4, isSecondary = true)
                 ),
-                caption = "Center cell sits on both diagonals — digits placed on either diagonal restrict it immediately."
+                caption = "Center cell sits on both diagonals, so digits placed on either diagonal restrict it immediately."
             ),
             drill = PracticeDrill(
                 gridSize = 6,
@@ -396,7 +396,7 @@ object GuidebookCatalog {
                 highlightCells = setOf(0, 7, 14, 21, 28, 35),
                 targetCell = 14,
                 targetDigit = 6,
-                successExplanation = "The main diagonal already holds 1, 5, 2, 4, 3 — leaving 6 for R3C3!"
+                successExplanation = "The main diagonal already holds 1, 5, 2, 4, 3, leaving 6 for R3C3!"
             )
         ),
         StrategyGuide(
